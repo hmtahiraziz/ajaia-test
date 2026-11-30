@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Feedback";
 import { useToast } from "@/components/ui/Toast";
 import { initials } from "@/lib/client/format";
+import { api, ApiError, errorMessage } from "@/lib/client/api";
 import { hardNavigate } from "@/lib/client/navigation";
 import { createCollabSession } from "@/lib/client/sync-engine";
 import { createCollaborativeExtensions } from "@/lib/collab/extensions";
@@ -84,18 +85,45 @@ export function DocumentEditor({ initialDocument }: { initialDocument: EditorDoc
     onRemoteTitle: handleRemoteTitle,
   });
 
-  // Cmd/Ctrl+S saves immediately instead of opening the browser's save dialog.
+  /**
+   * Cmd/Ctrl+S: make sure everything typed is saved, then keep the document
+   * as a version. (Content already saves by itself; what the shortcut adds
+   * is a point to come back to.)
+   */
+  const savingVersion = useRef(false);
+  const saveVersionNow = useCallback(async () => {
+    if (savingVersion.current) return;
+    savingVersion.current = true;
+    try {
+      if (!(await flush())) {
+        toast.error("Couldn't save. Check your connection and try again.");
+        return;
+      }
+      await api(`/api/documents/${id}/versions`, { method: "POST" });
+      toast.success("Version saved.");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) {
+        toast.success("Already saved. Nothing has changed since the last version.");
+      } else {
+        toast.error(errorMessage(caught));
+      }
+    } finally {
+      savingVersion.current = false;
+    }
+  }, [flush, id, toast]);
+
   useEffect(() => {
     if (!canEdit) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        // Always stop the browser's "save page" dialog, even on key repeat.
         event.preventDefault();
-        void flush();
+        if (!event.repeat) void saveVersionNow();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [canEdit, flush]);
+  }, [canEdit, saveVersionNow]);
 
   function handleTitleChange(value: string) {
     setTitle(value);

@@ -220,6 +220,76 @@ describe("what gets kept as a version", () => {
   });
 });
 
+describe("a version when typing stops", () => {
+  it("keeps the document 30 seconds after the last edit", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE);
+    const client = await TestClient.open(db, ALICE, id);
+    client.setParagraph("A first thought");
+    await client.sync({ at: later(1) });
+
+    // The editor reports that its user has been idle for 30 seconds.
+    await client.sync({ checkpoint: true, at: later(1.55) });
+
+    const versions = await listVersions(db, ALICE, id);
+    expect(versions.map((version) => version.kind)).toEqual(["pause"]);
+    expect(await versionTexts(id)).toEqual(["A first thought"]);
+  });
+
+  it("adds nothing when the newest version already has this content", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE);
+    const client = await TestClient.open(db, ALICE, id);
+    client.setParagraph("Unchanged");
+    await client.sync({ at: later(1) });
+    await client.sync({ checkpoint: true, at: later(2) });
+
+    await client.sync({ checkpoint: true, at: later(3) }); // asked again, nothing new
+    client.setParagraph("Changed later");
+    await client.sync({ at: later(10) }); // resuming must not re-keep "Unchanged"
+
+    expect(await versionTexts(id)).toEqual(["Unchanged"]);
+  });
+
+  it("waits while a collaborator is still typing", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE);
+    await addShare(db, ALICE, id, { email: "bob@example.com", role: "editor" });
+    const alice = await TestClient.open(db, ALICE, id);
+    const bob = await TestClient.open(db, BOB, id);
+
+    alice.setParagraph("from alice");
+    await alice.sync({ at: later(1) });
+    await bob.sync({ at: later(1.3) });
+    bob.appendParagraph("from bob");
+    await bob.sync({ at: later(1.4) }); // Bob typed 24 seconds after Alice
+
+    await alice.sync({ checkpoint: true, at: later(1.55) }); // Alice idle 33s, Bob only 9s
+    expect(await listVersions(db, ALICE, id)).toEqual([]);
+
+    await bob.sync({ checkpoint: true, at: later(1.95) }); // now Bob has stopped too
+    const [version] = await listVersions(db, ALICE, id);
+    const detail = await getVersion(db, ALICE, id, version.id);
+    expect(version).toMatchObject({ kind: "pause", createdByName: "Bob" });
+    expect(detail.content.content).toHaveLength(2); // both people's text
+  });
+
+  it("ignores the request from a viewer and for an empty document", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE, { content: paragraphDoc("shared") });
+    await addShare(db, ALICE, id, { email: "bob@example.com", role: "viewer" });
+    const viewer = await TestClient.open(db, BOB, id);
+    const empty = await createDocument(db, ALICE);
+    const owner = await TestClient.open(db, ALICE, empty.id);
+
+    await viewer.sync({ checkpoint: true, at: later(5) });
+    await owner.sync({ checkpoint: true, at: later(5) });
+
+    expect(await listVersions(db, ALICE, id)).toEqual([]);
+    expect(await listVersions(db, ALICE, empty.id)).toEqual([]);
+  });
+});
+
 describe("version history", () => {
   it("snapshots the previous content once, not on every autosave", async () => {
     const { db } = testDb;

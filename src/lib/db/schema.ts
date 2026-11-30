@@ -14,10 +14,11 @@ export type ShareRole = (typeof SHARE_ROLES)[number];
 /**
  * Why a version exists:
  *   auto    – kept automatically; it is the state before someone's changes
+ *   pause   – kept when someone stopped typing; the state they left it in
  *   manual  – someone chose "Save version now"; it is the state at that moment
  *   restore – the state that a restore replaced
  */
-export const VERSION_KINDS = ["auto", "manual", "restore"] as const;
+export const VERSION_KINDS = ["auto", "pause", "manual", "restore"] as const;
 export type VersionKind = (typeof VERSION_KINDS)[number];
 
 export const users = sqliteTable("users", {

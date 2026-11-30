@@ -8,6 +8,7 @@ import {
   type VersionKind,
 } from "@/lib/db/schema";
 import { getDocumentSchema, isEmptyDocument } from "@/lib/editor/extensions";
+import { VERSION_AFTER_IDLE_MS } from "@/lib/collab/constants";
 import { badRequest, conflict, notFound } from "@/lib/errors";
 import type { VersionDetail, VersionSummary } from "@/lib/types";
 
@@ -23,7 +24,14 @@ export const EDITING_PAUSE_MS = 60 * 1000;
 /** An edit that removes at least half of a document this long is a "large deletion". */
 export const LARGE_DELETION_MIN_CHARS = 200;
 export const LARGE_DELETION_RATIO = 0.5;
-export const MAX_VERSIONS_PER_DOCUMENT = 20;
+/**
+ * A pause version is only kept if nobody has changed the document for this
+ * long. The editor asks 30 seconds after its own user stops typing; this
+ * check stops it capturing a collaborator mid-sentence, and leaves a margin
+ * for network delay.
+ */
+export const QUIET_BEFORE_PAUSE_SNAPSHOT_MS = VERSION_AFTER_IDLE_MS - 10_000;
+export const MAX_VERSIONS_PER_DOCUMENT = 50;
 
 function canonicalJson(content: unknown): string {
   try {
@@ -62,7 +70,8 @@ type SnapshotDecision = {
  * the aim is a short list of states a person would actually want back:
  *
  *  - the original, the first time an imported or seeded document is edited;
- *  - where things stood when someone comes back after a pause;
+ *  - where things stood when someone comes back after a pause (normally
+ *    already kept by `snapshotAfterPause`; this covers a closed tab);
  *  - a checkpoint a minute into the first stretch of editing, then about
  *    every five minutes while editing continues;
  *  - the state just before a large deletion, always;
@@ -193,6 +202,33 @@ export async function snapshotBeforeOverwrite(
   if (keep) {
     await insertSnapshot(db, document, userId, now, options.force ? "restore" : "auto");
   }
+}
+
+/**
+ * Keeps the document as someone left it when they stopped typing. Called
+ * from a sync round when the editor reports its user has been idle.
+ * Returns whether a version was added.
+ */
+export async function snapshotAfterPause(
+  db: Db,
+  document: DocumentRow,
+  userId: string,
+  now: Date,
+): Promise<boolean> {
+  if (isEmptyDocument(document.content)) return false;
+  const quietFor = now.getTime() - document.updatedAt.getTime();
+  if (quietFor < QUIET_BEFORE_PAUSE_SNAPSHOT_MS) return false;
+
+  const [latest] = await db
+    .select({ content: documentVersions.content })
+    .from(documentVersions)
+    .where(eq(documentVersions.documentId, document.id))
+    .orderBy(desc(documentVersions.createdAt))
+    .limit(1);
+  if (latest && sameContent(latest.content, document.content)) return false;
+
+  await insertSnapshot(db, document, userId, now, "pause");
+  return true;
 }
 
 /**

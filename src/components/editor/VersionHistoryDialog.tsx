@@ -14,6 +14,8 @@ import type { VersionDetail, VersionSummary } from "@/lib/types";
 /** One line saying what a version is, depending on how it came to exist. */
 function describeVersion(version: VersionSummary): string {
   switch (version.kind) {
+    case "pause":
+      return `After edits by ${version.createdByName}`;
     case "manual":
       return `Saved by ${version.createdByName}`;
     case "restore":
@@ -133,11 +135,12 @@ export function VersionHistoryDialog({
       onClose={close}
       size="lg"
       title="Version history"
-      description="Versions are kept automatically as you work: after the first minute, then about every 5 minutes, when you come back after a break, and before large deletions. Restoring keeps your current version in the history."
+      description="A version is kept automatically 30 seconds after you stop typing, about every 5 minutes during long stretches of typing, and before large deletions. Ctrl+S or ⌘S saves one at any time. Restoring keeps your current version in the history."
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted">
-          Want a point to come back to? Save the document as it is right now.
+          Want a point to come back to? Save the document as it is right now
+          (or press Ctrl+S / ⌘S while editing).
         </p>
         <Button
           size="sm"
@@ -159,8 +162,8 @@ export function VersionHistoryDialog({
         <div className="rounded-xl border border-dashed border-line-strong px-6 py-8 text-center">
           <p className="font-medium">No versions yet</p>
           <p className="mt-1 text-sm text-muted">
-            The first one is kept automatically after about a minute of
-            editing. You can also save one yourself with the button above.
+            One is kept automatically 30 seconds after you stop typing. You
+            can also save one yourself with the button above.
           </p>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { and, eq, gt, ne } from "drizzle-orm";
 import * as Y from "yjs";
-import { requireAccess } from "@/lib/access";
+import { requireAccess, roleAllows, type DocumentAccess } from "@/lib/access";
 import { bytesToBase64 } from "@/lib/base64";
 import { canonicalContent, contentFromYDoc, yDocFromContent } from "@/lib/collab/ydoc";
 import type { Db } from "@/lib/db/client";
@@ -9,7 +9,11 @@ import { isValidDocumentContent } from "@/lib/editor/extensions";
 import { badRequest, conflict, documentNotFound } from "@/lib/errors";
 import type { Collaborator, EditorDocument, SyncResult } from "@/lib/types";
 import { CONTENT_MAX_BYTES } from "@/lib/validation-limits";
-import { editingSinceAfterSave, snapshotBeforeOverwrite } from "./versions";
+import {
+  editingSinceAfterSave,
+  snapshotAfterPause,
+  snapshotBeforeOverwrite,
+} from "./versions";
 
 /**
  * Live co-editing over plain HTTP.
@@ -39,6 +43,11 @@ export type SyncInput = {
   revision?: number;
   /** Record that the user is here and return who else is. */
   presence?: boolean;
+  /**
+   * The user stopped typing a while ago: keep the document as a version.
+   * Ignored for viewers and when someone else is still editing.
+   */
+  checkpoint?: boolean;
 };
 
 /** Injectable so tests can move time forward. */
@@ -169,6 +178,23 @@ async function touchPresence(
     .orderBy(users.name);
 }
 
+/** Handles `checkpoint`: keeps a version if the document has gone quiet. */
+async function keepPauseVersion(
+  db: Db,
+  userId: string,
+  access: DocumentAccess,
+  input: SyncInput,
+  clock: Clock,
+): Promise<void> {
+  if (!input.checkpoint || !roleAllows(access.role, "write")) return;
+  try {
+    await snapshotAfterPause(db, access.document, userId, clock());
+  } catch (error) {
+    // History is best-effort; it must never break syncing.
+    console.error("Could not record a version after a pause:", error);
+  }
+}
+
 /** One round of the sync protocol. Read access to pull, write access to push. */
 export async function syncDocument(
   db: Db,
@@ -188,6 +214,7 @@ export async function syncDocument(
     access.document.ydocState !== null &&
     input.revision === access.document.revision;
   if (unchanged) {
+    await keepPauseVersion(db, userId, access, input, clock);
     // Nothing to merge and nothing new: skip decoding the document entirely.
     return {
       update: null,
@@ -205,6 +232,7 @@ export async function syncDocument(
     { update: input.update, title: input.title },
     clock,
   );
+  await keepPauseVersion(db, userId, { ...access, document: row }, input, clock);
 
   let missing: Uint8Array;
   try {

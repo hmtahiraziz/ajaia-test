@@ -58,7 +58,7 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 
 - Create, rename (from the dashboard or in the editor), reopen and delete documents.
 - Rich text: bold, italic, underline, headings 1–3, bulleted and numbered lists, undo/redo, with the usual keyboard shortcuts.
-- Autosave a fraction of a second after each change, plus Cmd/Ctrl+S. A status next to the title always shows *Saved*, *Unsaved changes…*, *Saving…* or *Not saved* with a Retry action. Closing the tab with unsaved changes asks for confirmation.
+- Autosave a fraction of a second after each change. Cmd/Ctrl+S saves immediately and also keeps a version (see version history below). A status next to the title always shows *Saved*, *Unsaved changes…*, *Saving…* or *Not saved* with a Retry action. Closing the tab with unsaved changes asks for confirmation.
 - Content is stored as structured JSON (the editor's own document model), so formatting survives refresh exactly.
 
 **Live co-editing**
@@ -87,7 +87,7 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 - Live co-editing with presence, as above.
 - Role-based sharing (viewer / editor), as above.
 - **Download .md**: export any document you can open as Markdown.
-- **Version history**: owners and editors can preview and restore earlier states. Versions are kept automatically — about a minute into editing a new document, then about every 5 minutes while editing continues, when you come back after a pause, the first time an uploaded or seeded document is edited, and always just before a large deletion or a restore — and on demand with **Save version now**. The newest 20 are kept.
+- **Version history**: owners and editors can preview and restore earlier states. A version is kept automatically **30 seconds after you stop typing**, about every 5 minutes during long uninterrupted stretches, the first time an uploaded or seeded document is edited, and always just before a large deletion or a restore. You can also keep one at any time with **Ctrl+S / ⌘S** or the **Save version now** button. The newest 50 are kept.
 
 ### Try the sharing flow
 
@@ -131,12 +131,12 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 npm test
 ```
 
-52 tests run against a real SQLite database created from the production migrations:
+56 tests run against a real SQLite database created from the production migrations:
 
 - **Live sync** (`tests/live-sync.test.ts`): one editor's change reaches another; simultaneous edits merge; a retried request does not duplicate text; viewers can follow but not write; unsupported content is rejected; titles and presence propagate.
 - **Access and sharing** (`tests/sharing-access.test.ts`): owner, editor and viewer permissions; non-shared users get "not found"; owned vs shared lists; role changes and revocation; validation of share requests.
 - **File import** (`tests/import.test.ts`): `.txt`, `.md` and a real `.docx` fixture map onto the right editor nodes; scripts and unsafe links are dropped; bad files are rejected.
-- **Version history** (`tests/versions.test.ts`): what is and isn't kept as a version (no first-keystroke noise, a first version after a minute, five-minute checkpoints, the original of an upload, large deletions), saving a version on request, pruning, restore, and that a history failure never fails a save.
+- **Version history** (`tests/versions.test.ts`): what is and isn't kept as a version (30 seconds after typing stops, but not while a collaborator is still typing; no first-keystroke noise; five-minute checkpoints; the original of an upload; large deletions), saving a version on request, pruning, restore, and that a history failure never fails a save.
 - **Markdown export** (`tests/markdown-export.test.ts`) and **input validation** (`tests/validation.test.ts`).
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, tests and a production build on every push.

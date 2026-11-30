@@ -13,13 +13,14 @@ I used the agent as the implementer and kept the product decisions.
 
 - **Plan first.** Before any code, I had it produce a written plan from the brief: scope, data model, access rules, build order, verification steps and risks. I chose the stack (Next.js full stack), the deployment path (Vercel + Turso, so reviewers need no local services), and which stretch items to allow, and approved the plan before it started.
 - **Backend before UI.** The plan's build order put the data layer, access control and services first, with tests, then the HTTP API (exercised with curl), and only then the interface. Problems were found at the cheapest layer.
+- **I set the version-history behaviour myself** after using it: keep a version 30 seconds after typing stops, and on Ctrl+S / ⌘S. The agent's part was working out how to do "after typing stops" on a server with no background jobs (the editor reports the pause on its next sync round, and the server double-checks that the document really has gone quiet).
 - **Small commits** at each step, so the history shows the order things were built in.
 - **Testing it myself changed the scope.** The approved plan cut real-time editing. When I tried the build with two windows side by side, edits in one did not show in the other until a reload, and that read as broken. I sent that back as a requirement. The cheap fix, re-fetching the document on a timer, was not used, because two people typing at once would overwrite each other; the agent implemented a CRDT (Yjs) synced over a polling endpoint instead, since the deployment target has no WebSockets.
 
 ## Where AI materially sped things up
 
 - **Scaffolding and boilerplate**: schema, migrations, seed script, route handlers, and the dialog/toast/button primitives were produced in minutes rather than hours.
-- **Test coverage**: 52 tests across permissions, live sync, import, export, versions and validation, written alongside the code they cover. The live-sync tests use a simulated second editor that speaks the real protocol, which made "two people type at once" a unit test.
+- **Test coverage**: 56 tests across permissions, live sync, import, export, versions and validation, written alongside the code they cover. The live-sync tests use a simulated second editor that speaks the real protocol, which made "two people type at once" a unit test.
 - **Reading unfamiliar framework changes.** Next.js 16 ships its docs inside the package and changed several things (Cache Components on by default, `middleware` renamed to `proxy`, pages kept mounted when hidden). The agent read the bundled docs before writing pages instead of relying on older patterns.
 - **Documentation**: first drafts of the README and architecture note, written from the code as built.
 
@@ -47,7 +48,7 @@ Things deliberately *not* accepted from the default path: an in-memory test data
 
 ## How correctness, UX and reliability were verified
 
-- **Automated**: `npm test` (52 tests against a real SQLite database created from the production migrations), `npm run lint`, `npm run typecheck`, and `npm run build`, all clean. The same four run in GitHub Actions.
+- **Automated**: `npm test` (56 tests against a real SQLite database created from the production migrations), `npm run lint`, `npm run typecheck`, and `npm run build`, all clean. The same four run in GitHub Actions.
 - **API level**: every route was called with curl as two different users, including the failure paths: no session, wrong password, invalid JSON, invalid content, empty title, unknown share email, viewer attempting to edit, editor attempting to share, access after revocation, unsupported and oversized uploads.
 - **In the browser**, as Alice and then as Bob:
   - typed text and applied bold, italic, underline, a heading and a numbered list, reloaded, and confirmed the stored markup matched;

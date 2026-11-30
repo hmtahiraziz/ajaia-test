@@ -79,7 +79,7 @@ The editor schema is defined once (`src/lib/editor/extensions.ts`) and used by t
 ```
 client → { update?: edits since last acknowledged round,
            stateVector: what the client already has,
-           title?, revision, presence? }
+           title?, revision, presence?, checkpoint? }
 server → { update: everything the client is missing, revision, title, role, collaborators? }
 ```
 
@@ -100,17 +100,23 @@ Parsing against the schema is what makes import safe: scripts, images, inline st
 
 ## Version history
 
-Saves arrive every fraction of a second while someone types, so "a version per save" would be noise, and a plain "one per N minutes" either records the first keystrokes of a new document or leaves history empty for too long. The rule (`shouldSnapshot`, a pure function with a test per case) keeps the state that is about to be replaced when it is one a person would plausibly want back:
+Saves arrive every fraction of a second while someone types, so "a version per save" would be noise. Versions are kept at the moments a person would plausibly want to return to.
+
+**When typing stops.** The main rule: 30 seconds after someone stops typing, the document is kept as they left it. The server cannot notice a pause by itself (there are no background jobs on serverless), so the editor, which is polling anyway, sets a `checkpoint` flag on a sync round once its user has been idle for 30 seconds. The server then keeps a version only if nobody has changed the document for at least 20 seconds, so one person pausing never captures a collaborator mid-sentence, and only if it differs from the newest version.
+
+**On request.** Ctrl+S / ⌘S and the "Save version now" button keep the current state immediately.
+
+**Before a change replaces something** (`shouldSnapshot`, a pure function with a test per case), as a safety net for cases the pause rule cannot cover:
 
 - the original, the first time an uploaded or seeded document is edited;
-- where a document stood when someone resumes after a pause of a minute or more;
-- a checkpoint one minute into the first stretch of editing, then about every five minutes while editing continues (the document records when the current stretch began, in `editing_since`);
-- the state just before a large deletion (half or more of a document of 200+ characters), regardless of timing;
-- the state just before a restore, always, so a restore can be undone.
+- a checkpoint a minute into a stretch of uninterrupted typing, then about every five minutes (the document records when the current stretch began, in `editing_since`);
+- the state before a large deletion (half or more of a document of 200+ characters), regardless of timing;
+- the state before a restore, always, so a restore can be undone;
+- where a document stood when editing resumes after a pause, if that was not already kept (for example, the tab was closed before the 30 seconds were up).
 
-It never keeps an empty document or a duplicate of the newest version. People can also keep the current state on demand ("Save version now"). Each version records why it exists (`auto`, `manual` or `restore`) so the list can say "Before changes by…", "Saved by…" or "Before a restore by…".
+An empty document or a duplicate of the newest version is never kept. Each version records why it exists (`pause`, `manual`, `auto` or `restore`) so the list can say "After edits by…", "Saved by…", "Before changes by…" or "Before a restore by…".
 
-The restored content is applied by the editor as an ordinary edit to the shared document, so it reaches everyone who has it open. Only the newest 20 versions per document are kept, and a failure while recording history is logged but never fails the save itself.
+The restored content is applied by the editor as an ordinary edit to the shared document, so it reaches everyone who has it open. Only the newest 50 versions per document are kept, and a failure while recording history is logged but never fails a save or a sync round.
 
 ## Framework-specific decisions
 

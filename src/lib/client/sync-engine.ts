@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { base64ToBytes, bytesToBase64 } from "@/lib/base64";
 import { api, ApiError, errorMessage, jsonBody } from "@/lib/client/api";
+import { VERSION_AFTER_IDLE_MS } from "@/lib/collab/constants";
 import type { AccessRole, Collaborator, SyncResult } from "@/lib/types";
 
 /**
@@ -44,6 +45,10 @@ export type CollabSession = {
   dirty: boolean;
   pendingTitle: string | null;
   revision: number;
+  /** When this user last changed the content (ms since epoch), if ever. */
+  lastEditAt: number | null;
+  /** True from an edit until a version has been requested for it. */
+  versionDue: boolean;
   /** Set by the running engine; called on every local edit. */
   onLocalChange: (() => void) | null;
 };
@@ -60,11 +65,15 @@ export function createCollabSession(initial: {
     dirty: false,
     pendingTitle: null,
     revision: initial.revision,
+    lastEditAt: null,
+    versionDue: false,
     onLocalChange: null,
   };
   ydoc.on("update", (_update: Uint8Array, origin: unknown) => {
     if (origin === REMOTE_ORIGIN) return;
     session.dirty = true;
+    session.lastEditAt = Date.now();
+    session.versionDue = true;
     session.onLocalChange?.();
   });
   return session;
@@ -166,8 +175,13 @@ export class SyncEngine {
   private tick = async (): Promise<void> => {
     this.clearTimer();
     if (this.stopped || this.halted) return;
-    // A hidden tab stops polling; it resumes from the visibility listener.
-    if (document.visibilityState === "hidden" && !this.hasPending()) return;
+    // A hidden tab stops polling (it resumes from the visibility listener),
+    // unless there is still something to send or a version to request.
+    const idleInBackground =
+      document.visibilityState === "hidden" &&
+      !this.hasPending() &&
+      !this.options.session.versionDue;
+    if (idleInBackground) return;
     const ok = await this.sync();
     this.scheduleWithin(this.nextDelay(ok));
   };
@@ -200,6 +214,15 @@ export class SyncEngine {
     const vectorAtSend = Y.encodeStateVector(ydoc);
     const update = sendingEdits ? Y.encodeStateAsUpdate(ydoc, session.acked) : undefined;
     const pushing = sendingEdits || sendingTitle !== null;
+    // Typing stopped a while ago and everything is saved: ask the server to
+    // keep this state as a version.
+    const editAtSend = session.lastEditAt;
+    const requestVersion =
+      canWrite &&
+      session.versionDue &&
+      !sendingEdits &&
+      editAtSend !== null &&
+      Date.now() - editAtSend >= VERSION_AFTER_IDLE_MS;
     const wantsPresence = Date.now() - this.lastPresenceAt >= PRESENCE_INTERVAL_MS;
 
     if (pushing) this.emitStatus({ state: "saving" });
@@ -213,6 +236,7 @@ export class SyncEngine {
           title: sendingTitle ?? undefined,
           revision: session.revision,
           presence: wantsPresence || undefined,
+          checkpoint: requestVersion || undefined,
         }),
       });
 
@@ -225,6 +249,8 @@ export class SyncEngine {
       session.acked = session.dirty ? vectorAtSend : Y.encodeStateVector(ydoc);
       session.revision = result.revision;
       this.failures = 0;
+      // Done, unless the user started typing again while this was in flight.
+      if (requestVersion && session.lastEditAt === editAtSend) session.versionDue = false;
 
       if (this.stopped) return true;
       if (wantsPresence) {

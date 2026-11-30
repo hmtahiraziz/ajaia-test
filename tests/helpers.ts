@@ -107,7 +107,7 @@ export class TestClient {
 
   /** One sync round: pushes local edits (if any) and pulls what is missing. */
   async sync(
-    options: { title?: string; presence?: boolean; at?: Date } = {},
+    options: { title?: string; presence?: boolean; checkpoint?: boolean; at?: Date } = {},
   ): Promise<SyncResult> {
     const { at, ...input } = options;
     const update = this.pendingUpdate();
