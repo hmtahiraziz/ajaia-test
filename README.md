@@ -131,7 +131,7 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 npm test
 ```
 
-40 tests run against a real SQLite database created from the production migrations:
+41 tests run against a real SQLite database created from the production migrations:
 
 - **Live sync** (`tests/live-sync.test.ts`): one editor's change reaches another; simultaneous edits merge; a retried request does not duplicate text; viewers can follow but not write; unsupported content is rejected; titles and presence propagate.
 - **Access and sharing** (`tests/sharing-access.test.ts`): owner, editor and viewer permissions; non-shared users get "not found"; owned vs shared lists; role changes and revocation; validation of share requests.

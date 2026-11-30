@@ -19,7 +19,7 @@ I used the agent as the implementer and kept the product decisions.
 ## Where AI materially sped things up
 
 - **Scaffolding and boilerplate**: schema, migrations, seed script, route handlers, and the dialog/toast/button primitives were produced in minutes rather than hours.
-- **Test coverage**: 40 tests across permissions, live sync, import, export, versions and validation, written alongside the code they cover. The live-sync tests use a simulated second editor that speaks the real protocol, which made "two people type at once" a unit test.
+- **Test coverage**: 41 tests across permissions, live sync, import, export, versions and validation, written alongside the code they cover. The live-sync tests use a simulated second editor that speaks the real protocol, which made "two people type at once" a unit test.
 - **Reading unfamiliar framework changes.** Next.js 16 ships its docs inside the package and changed several things (Cache Components on by default, `middleware` renamed to `proxy`, pages kept mounted when hidden). The agent read the bundled docs before writing pages instead of relying on older patterns.
 - **Documentation**: first drafts of the README and architecture note, written from the code as built.
 
@@ -45,7 +45,7 @@ Things deliberately *not* accepted from the default path: an in-memory test data
 
 ## How correctness, UX and reliability were verified
 
-- **Automated**: `npm test` (40 tests against a real SQLite database created from the production migrations), `npm run lint`, `npm run typecheck`, and `npm run build`, all clean. The same four run in GitHub Actions.
+- **Automated**: `npm test` (41 tests against a real SQLite database created from the production migrations), `npm run lint`, `npm run typecheck`, and `npm run build`, all clean. The same four run in GitHub Actions.
 - **API level**: every route was called with curl as two different users, including the failure paths: no session, wrong password, invalid JSON, invalid content, empty title, unknown share email, viewer attempting to edit, editor attempting to share, access after revocation, unsupported and oversized uploads.
 - **In the browser**, as Alice and then as Bob:
   - typed text and applied bold, italic, underline, a heading and a numbered list, reloaded, and confirmed the stored markup matched;
