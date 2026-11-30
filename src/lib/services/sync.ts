@@ -41,6 +41,10 @@ export type SyncInput = {
   presence?: boolean;
 };
 
+/** Injectable so tests can move time forward. */
+export type Clock = () => Date;
+const systemClock: Clock = () => new Date();
+
 function loadYDoc(row: DocumentRow): Y.Doc {
   if (row.ydocState === null) return yDocFromContent(row.content);
   const ydoc = new Y.Doc();
@@ -63,6 +67,7 @@ async function applyChange(
   userId: string,
   firstRow: DocumentRow,
   change: { update?: Uint8Array; title?: string },
+  clock: Clock,
 ): Promise<{ row: DocumentRow; ydoc: Y.Doc }> {
   let row = firstRow;
 
@@ -93,7 +98,7 @@ async function applyChange(
       return { row, ydoc };
     }
 
-    const now = new Date();
+    const now = clock();
     const next = {
       ydocState: Buffer.from(Y.encodeStateAsUpdate(ydoc)),
       content,
@@ -110,7 +115,13 @@ async function applyChange(
 
     if (saved.length === 1) {
       if (contentChanged) {
-        await snapshotBeforeOverwrite(db, row, content, userId, now);
+        try {
+          await snapshotBeforeOverwrite(db, row, content, userId, now);
+        } catch (error) {
+          // The edit is already saved. A problem writing history must not
+          // turn that into a failed save for the person typing.
+          console.error("Could not record a version snapshot:", error);
+        }
       }
       return { row: { ...row, ...next }, ydoc };
     }
@@ -163,6 +174,7 @@ export async function syncDocument(
   userId: string,
   documentId: string,
   input: SyncInput,
+  clock: Clock = systemClock,
 ): Promise<SyncResult> {
   const isWrite = input.update !== undefined || input.title !== undefined;
   const access = await requireAccess(db, userId, documentId, isWrite ? "write" : "read");
@@ -185,10 +197,13 @@ export async function syncDocument(
     };
   }
 
-  const { row, ydoc } = await applyChange(db, userId, access.document, {
-    update: input.update,
-    title: input.title,
-  });
+  const { row, ydoc } = await applyChange(
+    db,
+    userId,
+    access.document,
+    { update: input.update, title: input.title },
+    clock,
+  );
 
   let missing: Uint8Array;
   try {
@@ -213,7 +228,7 @@ export async function openDocumentForEditing(
   documentId: string,
 ): Promise<EditorDocument> {
   const access = await requireAccess(db, userId, documentId, "read");
-  const { row, ydoc } = await applyChange(db, userId, access.document, {});
+  const { row, ydoc } = await applyChange(db, userId, access.document, {}, systemClock);
   const [owner] = await db
     .select({ id: users.id, name: users.name, email: users.email })
     .from(users)

@@ -99,7 +99,15 @@ Parsing against the schema is what makes import safe: scripts, images, inline st
 
 ## Version history
 
-Before content changes, the outgoing state is snapshotted if it has text, differs from the incoming content, and no snapshot was taken in the last five minutes. Autosave fires constantly, so "a version per save" would be noise; a time window gives useful restore points cheaply. Restoring always snapshots the current state first, so a restore can be undone. The restored content is then applied by the editor as an ordinary edit to the shared document, so it reaches everyone who has it open. Only the newest 20 versions per document are kept.
+Saves arrive every fraction of a second while someone types, so "a version per save" would be noise and "one per N minutes" alone records the first keystrokes of a new document and then nothing useful. The rule (`shouldSnapshot`, a pure function with its own tests) keeps the state that is about to be replaced when it is one a person would plausibly want back:
+
+- the original, the first time an uploaded or seeded document is edited;
+- where a document stood when someone resumes after a pause (for a document with no history yet, once its content has been stable for a minute);
+- a checkpoint about every five minutes while editing continues;
+- the state just before a large deletion (half or more of a document of 200+ characters), regardless of timing;
+- the state just before a restore, always, so a restore can be undone.
+
+It never keeps an empty document or a duplicate of the newest version. The restored content is applied by the editor as an ordinary edit to the shared document, so it reaches everyone who has it open. Only the newest 20 versions per document are kept, and a failure while recording history is logged but never fails the save itself.
 
 ## Framework-specific decisions
 

@@ -106,14 +106,24 @@ export class TestClient {
   }
 
   /** One sync round: pushes local edits (if any) and pulls what is missing. */
-  async sync(options: { title?: string; presence?: boolean } = {}): Promise<SyncResult> {
+  async sync(
+    options: { title?: string; presence?: boolean; at?: Date } = {},
+  ): Promise<SyncResult> {
+    const { at, ...input } = options;
     const update = this.pendingUpdate();
-    const result = await syncDocument(this.db, this.userId, this.documentId, {
-      update,
-      stateVector: Y.encodeStateVector(this.ydoc),
-      revision: this.revision,
-      ...options,
-    });
+    const result = await syncDocument(
+      this.db,
+      this.userId,
+      this.documentId,
+      {
+        update,
+        stateVector: Y.encodeStateVector(this.ydoc),
+        revision: this.revision,
+        ...input,
+      },
+      // `at` lets a test say when this save happens.
+      at ? () => at : undefined,
+    );
     this.pending = [];
     if (result.update) {
       Y.applyUpdate(this.ydoc, base64ToBytes(result.update), "remote");
@@ -134,14 +144,15 @@ export class TestClient {
   }
 }
 
-/** Opens the document as `userId`, replaces its content, and saves. */
+/** Opens the document as `userId`, replaces its content, and saves (at time `at`). */
 export async function writeParagraph(
   db: Db,
   userId: string,
   documentId: string,
   text: string,
+  at?: Date,
 ): Promise<void> {
   const client = await TestClient.open(db, userId, documentId);
   client.setParagraph(text);
-  await client.sync();
+  await client.sync({ at });
 }

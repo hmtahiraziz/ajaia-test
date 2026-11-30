@@ -87,7 +87,7 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 - Live co-editing with presence, as above.
 - Role-based sharing (viewer / editor), as above.
 - **Download .md**: export any document you can open as Markdown.
-- **Version history**: the previous state is saved automatically when existing content is changed (at most one snapshot every 5 minutes, newest 20 kept). Owners and editors can preview and restore a version; restoring keeps the replaced state in the history too.
+- **Version history**: earlier states are saved automatically, and owners and editors can preview and restore them. A version is kept when an uploaded or seeded document is first edited, when you come back to a document after a pause, about every 5 minutes while editing continues, and always just before a large deletion or a restore. The newest 20 are kept.
 
 ### Try the sharing flow
 
@@ -131,12 +131,13 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 npm test
 ```
 
-41 tests run against a real SQLite database created from the production migrations:
+48 tests run against a real SQLite database created from the production migrations:
 
 - **Live sync** (`tests/live-sync.test.ts`): one editor's change reaches another; simultaneous edits merge; a retried request does not duplicate text; viewers can follow but not write; unsupported content is rejected; titles and presence propagate.
 - **Access and sharing** (`tests/sharing-access.test.ts`): owner, editor and viewer permissions; non-shared users get "not found"; owned vs shared lists; role changes and revocation; validation of share requests.
 - **File import** (`tests/import.test.ts`): `.txt`, `.md` and a real `.docx` fixture map onto the right editor nodes; scripts and unsafe links are dropped; bad files are rejected.
-- **Markdown export** (`tests/markdown-export.test.ts`), **version history** (`tests/versions.test.ts`) and **input validation** (`tests/validation.test.ts`).
+- **Version history** (`tests/versions.test.ts`): what is and isn't kept as a version (no first-keystroke noise, the original of an upload, five-minute checkpoints, large deletions), pruning, restore, and that a history failure never fails a save.
+- **Markdown export** (`tests/markdown-export.test.ts`) and **input validation** (`tests/validation.test.ts`).
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, tests and a production build on every push.
 

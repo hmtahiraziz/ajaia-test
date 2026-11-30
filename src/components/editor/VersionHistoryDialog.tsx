@@ -102,7 +102,7 @@ export function VersionHistoryDialog({
       onClose={close}
       size="lg"
       title="Version history"
-      description="Earlier versions are saved automatically as you edit, at most one every 5 minutes. Restoring keeps your current version in the history."
+      description="Versions are saved automatically: when you return after a pause, about every 5 minutes while you keep editing, and before large deletions. Restoring keeps your current version in the history."
     >
       <InlineError className="mb-4">{error}</InlineError>
 
@@ -115,8 +115,9 @@ export function VersionHistoryDialog({
         <div className="rounded-xl border border-dashed border-line-strong px-6 py-8 text-center">
           <p className="font-medium">No earlier versions yet</p>
           <p className="mt-1 text-sm text-muted">
-            A version is saved the first time you change existing content, and
-            then at most every 5 minutes while you keep editing.
+            A version appears once there is an earlier state worth going back
+            to: for example after you pause and continue, or change an
+            uploaded document.
           </p>
         </div>
       )}

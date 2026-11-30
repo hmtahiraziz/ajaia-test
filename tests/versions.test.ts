@@ -1,13 +1,21 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { users } from "@/lib/db/schema";
 import { createDocument, getDocument, renameDocument } from "@/lib/services/documents";
 import { addShare } from "@/lib/services/shares";
-import { listVersions, prepareRestore } from "@/lib/services/versions";
+import {
+  getVersion,
+  listVersions,
+  MAX_VERSIONS_PER_DOCUMENT,
+  prepareRestore,
+} from "@/lib/services/versions";
 import {
   ALICE,
   BOB,
   createTestDb,
   insertTestUsers,
   paragraphDoc,
+  TestClient,
   writeParagraph,
   type TestDb,
 } from "./helpers";
@@ -20,6 +28,138 @@ beforeAll(async () => {
 });
 
 afterAll(() => testDb.cleanup());
+
+/** A point in time `minutes` after now, for saves that happen "later". */
+function later(minutes: number): Date {
+  return new Date(Date.now() + minutes * 60_000);
+}
+
+/** The text of each saved version, newest first. */
+async function versionTexts(id: string): Promise<string[]> {
+  const { db } = testDb;
+  const versions = await listVersions(db, ALICE, id);
+  const details = await Promise.all(
+    versions.map((version) => getVersion(db, ALICE, id, version.id)),
+  );
+  return details.map((detail) => detail.content.content?.[0]?.content?.[0]?.text ?? "");
+}
+
+describe("what gets kept as a version", () => {
+  it("does not keep the first keystrokes of a new document", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE);
+    const client = await TestClient.open(db, ALICE, id);
+
+    // Live sync saves every few characters while someone types.
+    for (const text of ["He", "Hello", "Hello wor", "Hello world, my first paragraph."]) {
+      client.setParagraph(text);
+      await client.sync({ at: later(0.01) });
+    }
+
+    expect(await versionTexts(id)).toEqual([]);
+  });
+
+  it("keeps where a new document stood when editing resumes after a pause", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE);
+    const client = await TestClient.open(db, ALICE, id);
+
+    client.setParagraph("Draft");
+    await client.sync({ at: later(1) });
+    client.setParagraph("Draft, first session");
+    await client.sync({ at: later(1.1) });
+    client.setParagraph("Draft, second session"); // back after a few minutes
+    await client.sync({ at: later(4) });
+
+    expect(await versionTexts(id)).toEqual(["Draft, first session"]);
+  });
+
+  it("keeps the original the first time an uploaded document is edited", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE, { content: paragraphDoc("as uploaded") });
+
+    await writeParagraph(db, ALICE, id, "changed straight away", later(0.01));
+
+    expect(await versionTexts(id)).toEqual(["as uploaded"]);
+  });
+
+  it("checkpoints about every five minutes while editing continues", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE, { content: paragraphDoc("original") });
+    const client = await TestClient.open(db, ALICE, id);
+    const saveAt = async (text: string, minute: number) => {
+      client.setParagraph(text);
+      await client.sync({ at: later(minute) });
+    };
+
+    await saveAt("minute 1", 1); // keeps "original"
+    await saveAt("minute 3", 3); // too soon for another
+    await saveAt("minute 7", 7); // 6 minutes since the last version: keeps "minute 3"
+    await saveAt("minute 8", 8); // too soon
+    await saveAt("minute 13", 13); // keeps "minute 8"
+
+    expect(await versionTexts(id)).toEqual(["minute 8", "minute 3", "original"]);
+  });
+
+  it("always keeps the state before a large deletion", async () => {
+    const { db } = testDb;
+    const longText = "A long paragraph that took a while to write. ".repeat(8);
+    const { id } = await createDocument(db, ALICE, { content: paragraphDoc(longText) });
+    const client = await TestClient.open(db, ALICE, id);
+
+    client.setParagraph(`${longText}And one more sentence.`);
+    await client.sync({ at: later(1) }); // keeps the original
+    client.setParagraph("oops"); // seconds later, almost everything is deleted
+    await client.sync({ at: later(1.05) });
+
+    expect(await versionTexts(id)).toEqual([
+      `${longText}And one more sentence.`,
+      longText,
+    ]);
+  });
+
+  it("keeps only the newest versions", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE, { content: paragraphDoc("state 0") });
+    const client = await TestClient.open(db, ALICE, id);
+
+    const extra = 5;
+    for (let n = 1; n <= MAX_VERSIONS_PER_DOCUMENT + extra; n++) {
+      client.setParagraph(`state ${n}`);
+      await client.sync({ at: later(n * 6) }); // every save is a new checkpoint
+    }
+
+    const texts = await versionTexts(id);
+    expect(texts).toHaveLength(MAX_VERSIONS_PER_DOCUMENT);
+    expect(texts[0]).toBe(`state ${MAX_VERSIONS_PER_DOCUMENT + extra - 1}`);
+    expect(texts).not.toContain("state 0"); // the oldest ones were dropped
+  });
+
+  it("still saves the edit when recording history fails", async () => {
+    const isolated = await createTestDb();
+    try {
+      const { db } = isolated;
+      await db.insert(users).values({
+        id: ALICE,
+        name: "Alice",
+        email: "alice@example.com",
+        passwordHash: "not-used",
+        createdAt: new Date(),
+      });
+      const { id } = await createDocument(db, ALICE, { content: paragraphDoc("original") });
+      await db.run(sql`DROP TABLE document_versions`);
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await writeParagraph(db, ALICE, id, "edited");
+
+      expect((await getDocument(db, ALICE, id)).content).toEqual(paragraphDoc("edited"));
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
+    } finally {
+      isolated.cleanup();
+    }
+  });
+});
 
 describe("version history", () => {
   it("snapshots the previous content once, not on every autosave", async () => {
