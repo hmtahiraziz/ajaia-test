@@ -65,6 +65,7 @@ export const syncSchema = z.object({
   revision: z.number().int().nonnegative().optional(),
   presence: z.boolean().optional(),
   checkpoint: z.boolean().optional(),
+  leave: z.boolean().optional(),
 });
 
 export const shareRoleSchema = z.enum(SHARE_ROLES, {

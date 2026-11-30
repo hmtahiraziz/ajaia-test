@@ -65,7 +65,7 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 
 - When two people have the same document open, each sees the other's edits within about a second, without reloading. Viewers watch changes arrive; editors can type at the same time.
 - Simultaneous edits are merged, not overwritten: the document is a Yjs CRDT, so two people typing in different places (or the same place) both keep their text.
-- Avatars in the header show who else has the document open.
+- Avatars in the header show who else has the document open, including people who have it in a background tab. They disappear as soon as that person closes the document.
 - Renames, and changes to your own access (viewer ⇄ editor, or access removed), also take effect in the open page without a manual reload.
 
 **File upload**
@@ -131,7 +131,7 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 npm test
 ```
 
-56 tests run against a real SQLite database created from the production migrations:
+57 tests run against a real SQLite database created from the production migrations:
 
 - **Live sync** (`tests/live-sync.test.ts`): one editor's change reaches another; simultaneous edits merge; a retried request does not duplicate text; viewers can follow but not write; unsupported content is rejected; titles and presence propagate.
 - **Access and sharing** (`tests/sharing-access.test.ts`): owner, editor and viewer permissions; non-shared users get "not found"; owned vs shared lists; role changes and revocation; validation of share requests.

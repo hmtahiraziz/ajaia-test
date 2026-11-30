@@ -180,4 +180,21 @@ describe("live sync", () => {
     expect(bobSees.collaborators).toEqual([{ id: ALICE, name: "Alice" }]);
     expect(aliceSees.collaborators).toEqual([{ id: BOB, name: "Bob" }]);
   });
+
+  it("stops showing someone as soon as they close the document", async () => {
+    const { db } = testDb;
+    const id = await sharedDocument();
+    const alice = await TestClient.open(db, ALICE, id);
+    const bob = await TestClient.open(db, BOB, id);
+    await bob.sync({ presence: true });
+    expect((await alice.sync({ presence: true })).collaborators).toHaveLength(1);
+
+    // What the editor sends when Bob closes the tab or navigates away.
+    await syncDocument(db, BOB, id, {
+      leave: true,
+      stateVector: Y.encodeStateVector(new Y.Doc()),
+    });
+
+    expect((await alice.sync({ presence: true })).collaborators).toEqual([]);
+  });
 });

@@ -27,8 +27,14 @@ import {
  */
 
 const MAX_WRITE_ATTEMPTS = 5;
-/** A collaborator counts as "here" for this long after their last heartbeat. */
-export const PRESENCE_WINDOW_MS = 15_000;
+/**
+ * A collaborator counts as "here" for this long after their last heartbeat.
+ * Visible windows send one every 5 seconds and background windows every 10,
+ * but browsers slow timers in long-hidden tabs to about one a minute, so the
+ * window has to outlast that. Closing the document removes the person at
+ * once (see `leave`), so this only governs crashes and lost connections.
+ */
+export const PRESENCE_WINDOW_MS = 75_000;
 /** An encoded Yjs update with nothing in it is two zero bytes. */
 const EMPTY_UPDATE_BYTES = 2;
 
@@ -43,6 +49,8 @@ export type SyncInput = {
   revision?: number;
   /** Record that the user is here and return who else is. */
   presence?: boolean;
+  /** The user closed the document: stop counting them as present. */
+  leave?: boolean;
   /**
    * The user stopped typing a while ago: keep the document as a version.
    * Ignored for viewers and when someone else is still editing.
@@ -205,6 +213,24 @@ export async function syncDocument(
 ): Promise<SyncResult> {
   const isWrite = input.update !== undefined || input.title !== undefined;
   const access = await requireAccess(db, userId, documentId, isWrite ? "write" : "read");
+
+  if (input.leave) {
+    await db
+      .delete(documentPresence)
+      .where(
+        and(
+          eq(documentPresence.documentId, documentId),
+          eq(documentPresence.userId, userId),
+        ),
+      );
+    return {
+      update: null,
+      revision: access.document.revision,
+      title: access.document.title,
+      role: access.role,
+    };
+  }
+
   const collaborators = input.presence
     ? await touchPresence(db, userId, documentId)
     : undefined;

@@ -20,7 +20,7 @@ I used the agent as the implementer and kept the product decisions.
 ## Where AI materially sped things up
 
 - **Scaffolding and boilerplate**: schema, migrations, seed script, route handlers, and the dialog/toast/button primitives were produced in minutes rather than hours.
-- **Test coverage**: 56 tests across permissions, live sync, import, export, versions and validation, written alongside the code they cover. The live-sync tests use a simulated second editor that speaks the real protocol, which made "two people type at once" a unit test.
+- **Test coverage**: 57 tests across permissions, live sync, import, export, versions and validation, written alongside the code they cover. The live-sync tests use a simulated second editor that speaks the real protocol, which made "two people type at once" a unit test.
 - **Reading unfamiliar framework changes.** Next.js 16 ships its docs inside the package and changed several things (Cache Components on by default, `middleware` renamed to `proxy`, pages kept mounted when hidden). The agent read the bundled docs before writing pages instead of relying on older patterns.
 - **Documentation**: first drafts of the README and architecture note, written from the code as built.
 
@@ -42,13 +42,14 @@ These are the concrete cases from this build where the first output was wrong an
 | Yjs loaded three times in one server process (Next.js bundles pages, route handlers and server-rendered components separately), which Yjs warns can break its type checks | A warning in the dev log during the live-sync work | Yjs configured as an external server package so there is one copy; verified the warning is gone in dev and in the production build |
 | Version history that, after the move to live sync, recorded the first two characters of a new document as its only version and then nothing for five minutes | I asked for the versioning to be re-checked; a reproduction test printed the single version `"He"` | Snapshot rules rewritten as a pure function (original of an upload, resume after a pause, five-minute checkpoints, large deletions, restores) with a test per rule and an injectable clock |
 | The rewritten version rules erred the other way: on the live site I typed into a new document for several minutes and history stayed empty, because a first version needed a one-minute pause | Trying it on the deployed site; the live database showed 48 saves and no versions, with no errors | First automatic version one minute into editing, a "Save version now" button, and labels saying why each version exists; migrations now run as part of the build so a deploy cannot go live ahead of its schema |
+| Presence avatars that never appeared when I tested with two windows, although live editing worked | My own two-window test; the agent reproduced it by simulating a hidden window | The editor stopped syncing in any window that was not visible, so that person's presence expired. Background windows now keep a slow heartbeat, and closing a document removes the avatar immediately |
 | Undo/Redo buttons announced as toggle buttons (`aria-pressed`); the "Remove" action lost its red color to a class conflict | Reading the accessibility tree and screenshots | Only real toggles are marked pressed; a dedicated button variant |
 
 Things deliberately *not* accepted from the default path: an in-memory test database (libSQL's in-memory mode does not share state across connections reliably, so tests use a temp-file database built from the real migrations), and storing document content as HTML (JSON validated against the editor schema avoids sanitizing HTML at all).
 
 ## How correctness, UX and reliability were verified
 
-- **Automated**: `npm test` (56 tests against a real SQLite database created from the production migrations), `npm run lint`, `npm run typecheck`, and `npm run build`, all clean. The same four run in GitHub Actions.
+- **Automated**: `npm test` (57 tests against a real SQLite database created from the production migrations), `npm run lint`, `npm run typecheck`, and `npm run build`, all clean. The same four run in GitHub Actions.
 - **API level**: every route was called with curl as two different users, including the failure paths: no session, wrong password, invalid JSON, invalid content, empty title, unknown share email, viewer attempting to edit, editor attempting to share, access after revocation, unsupported and oversized uploads.
 - **In the browser**, as Alice and then as Bob:
   - typed text and applied bold, italic, underline, a heading and a numbered list, reloaded, and confirmed the stored markup matched;

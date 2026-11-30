@@ -87,8 +87,8 @@ server → { update: everything the client is missing, revision, title, role, co
 - **Server writes are compare-and-swap** on `revision`: load state, merge the update, write only if the revision is unchanged, otherwise reload and merge again. Two simultaneous requests can never overwrite each other's state.
 - **Every write is validated** after merging: the result must parse against the editor schema, stay under 1 MB, and contain no links other than `http`, `https`, `mailto` or `tel`. An update that would produce anything else is rejected and nothing is stored.
 - **Access is checked on every round.** Pulling needs read access; pushing edits or a title needs write access. The response carries the caller's current role, so a role change or revocation takes effect in an open page within a second.
-- **Cheap when idle.** If the client's revision matches, the server answers without decoding the document. Polling slows after 30 seconds without changes and stops while the tab is hidden.
-- **Presence** is a heartbeat row per user and document, refreshed every five seconds and ignored after fifteen.
+- **Cheap when idle.** If the client's revision matches, the server answers without decoding the document. Polling slows to every 3 seconds after 30 seconds without changes, and to every 10 seconds while the tab is hidden.
+- **Presence** is a heartbeat row per user and document. A visible window refreshes it every five seconds and a background window every ten, so someone with the document open in another tab still counts as present. Closing the document removes the row at once (a `leave` message sent with `sendBeacon`); otherwise a row is ignored after 75 seconds, long enough to outlast the timer throttling browsers apply to long-hidden tabs.
 
 **Why polling rather than WebSockets:** the app deploys to serverless functions, which cannot hold connections open. Short polling costs about a second of latency and one small request per second per open editor; in exchange there is no extra service to run or pay for. The protocol does not depend on the transport, so it could move to a WebSocket unchanged.
 

@@ -20,11 +20,20 @@ export type SaveStatus =
   | { state: "saving" }
   | { state: "error"; message: string };
 
+/** Base64 of an empty Yjs state vector, for requests that carry no document state. */
+const EMPTY_STATE_VECTOR = "AA==";
+
 /** Transaction origin used for updates that came from the server. */
 const REMOTE_ORIGIN = "remote-sync";
 
 const POLL_INTERVAL_MS = 1000;
 const IDLE_POLL_INTERVAL_MS = 3000;
+/**
+ * A window that isn't visible (a background tab, or one covered by another
+ * window) keeps syncing slowly, so its user still counts as present and it
+ * is up to date when they come back.
+ */
+const BACKGROUND_POLL_INTERVAL_MS = 10_000;
 const IDLE_AFTER_MS = 30_000;
 const PUSH_DELAY_MS = 300;
 const PRESENCE_INTERVAL_MS = 5000;
@@ -113,6 +122,7 @@ export class SyncEngine {
   start(): void {
     this.options.session.onLocalChange = this.handleLocalChange;
     document.addEventListener("visibilitychange", this.handleVisibility);
+    window.addEventListener("pagehide", this.announceLeaving);
     // Restarted with edits the previous engine never got acknowledged.
     if (this.hasPending()) this.emitStatus({ state: "unsaved" });
     this.scheduleWithin(0);
@@ -123,10 +133,31 @@ export class SyncEngine {
     const { session } = this.options;
     if (session.onLocalChange === this.handleLocalChange) session.onLocalChange = null;
     document.removeEventListener("visibilitychange", this.handleVisibility);
+    window.removeEventListener("pagehide", this.announceLeaving);
     this.clearTimer();
     this.stopped = true; // from here on, no more callbacks into the UI
+    // The final save must not re-announce presence after we say we've left.
+    this.lastPresenceAt = Number.MAX_SAFE_INTEGER;
     if (this.hasPending() && !this.halted) void this.sync();
+    this.announceLeaving();
   }
+
+  /**
+   * Tells the server this user has closed the document, so their avatar
+   * disappears for others straight away instead of timing out. Uses
+   * sendBeacon because it also works while the page is being closed.
+   */
+  private announceLeaving = (): void => {
+    const body = jsonBody({ leave: true, stateVector: EMPTY_STATE_VECTOR });
+    try {
+      navigator.sendBeacon(
+        `/api/documents/${this.options.documentId}/sync`,
+        new Blob([body], { type: "application/json" }),
+      );
+    } catch {
+      // Best effort: presence expires by itself if this doesn't get through.
+    }
+  };
 
   /** Resolves true once every local change has been acknowledged. */
   async flush(): Promise<boolean> {
@@ -175,13 +206,6 @@ export class SyncEngine {
   private tick = async (): Promise<void> => {
     this.clearTimer();
     if (this.stopped || this.halted) return;
-    // A hidden tab stops polling (it resumes from the visibility listener),
-    // unless there is still something to send or a version to request.
-    const idleInBackground =
-      document.visibilityState === "hidden" &&
-      !this.hasPending() &&
-      !this.options.session.versionDue;
-    if (idleInBackground) return;
     const ok = await this.sync();
     this.scheduleWithin(this.nextDelay(ok));
   };
@@ -189,6 +213,9 @@ export class SyncEngine {
   private nextDelay(ok: boolean): number {
     if (!ok) return Math.min(POLL_INTERVAL_MS * 2 ** this.failures, MAX_BACKOFF_MS);
     if (this.hasPending()) return PUSH_DELAY_MS;
+    const inBackground =
+      document.visibilityState === "hidden" && !this.options.session.versionDue;
+    if (inBackground) return BACKGROUND_POLL_INTERVAL_MS;
     const idle = Date.now() - this.lastActivityAt > IDLE_AFTER_MS;
     return idle ? IDLE_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
   }
