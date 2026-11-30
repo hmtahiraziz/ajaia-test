@@ -4,7 +4,7 @@ import {
   deleteDocument,
   getDocument,
   listDocuments,
-  updateDocument,
+  renameDocument,
 } from "@/lib/services/documents";
 import {
   addShare,
@@ -19,6 +19,8 @@ import {
   createTestDb,
   insertTestUsers,
   paragraphDoc,
+  TestClient,
+  writeParagraph,
   type TestDb,
 } from "./helpers";
 
@@ -36,9 +38,21 @@ async function aliceDocument(title = "Roadmap") {
 }
 
 describe("document ownership", () => {
-  it("lets the owner read, rename and edit, and persists formatting as stored", async () => {
+  it("lets the owner rename and edit", async () => {
     const { db } = testDb;
     const { id } = await aliceDocument();
+
+    await renameDocument(db, ALICE, id, "Roadmap 2026");
+    await writeParagraph(db, ALICE, id, "edited");
+    const reopened = await getDocument(db, ALICE, id);
+
+    expect(reopened.title).toBe("Roadmap 2026");
+    expect(reopened.content).toEqual(paragraphDoc("edited"));
+    expect(reopened.role).toBe("owner");
+  });
+
+  it("keeps formatting exactly when a document is opened in the editor", async () => {
+    const { db } = testDb;
     const formatted = {
       type: "doc",
       content: [
@@ -49,13 +63,14 @@ describe("document ownership", () => {
         },
       ],
     };
+    const { id } = await createDocument(db, ALICE, { content: formatted });
 
-    await updateDocument(db, ALICE, id, { title: "Roadmap 2026", content: formatted });
-    const reopened = await getDocument(db, ALICE, id);
+    // Opening converts the stored JSON into the live-editing state; reading
+    // it back must give the same document.
+    const client = await TestClient.open(db, ALICE, id);
 
-    expect(reopened.title).toBe("Roadmap 2026");
-    expect(reopened.content).toEqual(formatted);
-    expect(reopened.role).toBe("owner");
+    expect(client.content()).toEqual(formatted);
+    expect((await getDocument(db, ALICE, id)).content).toEqual(formatted);
   });
 
   it("hides a document from users it has not been shared with", async () => {
@@ -64,9 +79,12 @@ describe("document ownership", () => {
 
     // 404 rather than 403: the API must not confirm the document exists.
     await expect(getDocument(db, BOB, id)).rejects.toMatchObject({ status: 404 });
-    await expect(
-      updateDocument(db, BOB, id, { title: "Hijacked" }),
-    ).rejects.toMatchObject({ status: 404 });
+    await expect(renameDocument(db, BOB, id, "Hijacked")).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(writeParagraph(db, BOB, id, "hijacked")).rejects.toMatchObject({
+      status: 404,
+    });
     await expect(deleteDocument(db, BOB, id)).rejects.toMatchObject({ status: 404 });
 
     const bobsList = await listDocuments(db, BOB);
@@ -84,9 +102,12 @@ describe("sharing", () => {
     expect(asBob.role).toBe("viewer");
     expect(asBob.owner.name).toBe("Alice");
 
-    await expect(
-      updateDocument(db, BOB, id, { content: paragraphDoc("edited by bob") }),
-    ).rejects.toMatchObject({ status: 403 });
+    await expect(writeParagraph(db, BOB, id, "edited by bob")).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(renameDocument(db, BOB, id, "Renamed by bob")).rejects.toMatchObject({
+      status: 403,
+    });
     expect((await getDocument(db, ALICE, id)).content).toEqual(paragraphDoc("v1"));
   });
 
@@ -95,7 +116,7 @@ describe("sharing", () => {
     const { id } = await aliceDocument("Editor doc");
     await addShare(db, ALICE, id, { email: "bob@example.com", role: "editor" });
 
-    await updateDocument(db, BOB, id, { content: paragraphDoc("edited by bob") });
+    await writeParagraph(db, BOB, id, "edited by bob");
     expect((await getDocument(db, ALICE, id)).content).toEqual(
       paragraphDoc("edited by bob"),
     );
@@ -127,7 +148,7 @@ describe("sharing", () => {
     await addShare(db, ALICE, id, { email: "bob@example.com", role: "viewer" });
 
     await updateShareRole(db, ALICE, id, BOB, "editor");
-    await updateDocument(db, BOB, id, { title: "Bob can edit now" });
+    await renameDocument(db, BOB, id, "Bob can edit now");
 
     await removeShare(db, ALICE, id, BOB);
     await expect(getDocument(db, BOB, id)).rejects.toMatchObject({ status: 404 });

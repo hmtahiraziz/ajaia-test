@@ -1,8 +1,8 @@
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/client";
 import { apiRoute, readJsonBody } from "@/lib/http";
-import { deleteDocument, getDocument, updateDocument } from "@/lib/services/documents";
-import { updateDocumentSchema } from "@/lib/validation";
+import { deleteDocument, getDocument, renameDocument } from "@/lib/services/documents";
+import { renameDocumentSchema } from "@/lib/validation";
 
 type Context = RouteContext<"/api/documents/[id]">;
 
@@ -15,8 +15,9 @@ export const GET = apiRoute(async (_request: Request, context: Context) => {
 export const PATCH = apiRoute(async (request: Request, context: Context) => {
   const user = await requireUser();
   const { id } = await context.params;
-  const patch = updateDocumentSchema.parse(await readJsonBody(request));
-  const document = await updateDocument(getDb(), user.id, id, patch);
+  // Rename only. Content is edited through POST /api/documents/[id]/sync.
+  const { title } = renameDocumentSchema.parse(await readJsonBody(request));
+  const document = await renameDocument(getDb(), user.id, id, title);
   return Response.json({ document });
 });
 

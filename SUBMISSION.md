@@ -61,10 +61,10 @@ Requires Node.js 22.12 or newer. No environment variables or external services a
 | Setup instructions, validation and error handling, automated tests, architecture note | Included |
 | Live deployment | Pending — see Links above |
 | Walkthrough video | Pending — see `VIDEO_URL.txt` |
-| Stretch: role-based sharing, Markdown export, version history | Working |
+| Stretch: live co-editing with presence, role-based sharing, Markdown export, version history | Working |
 
 ## What is incomplete
 
-Nothing in the core requirements is partial. The following were left out on purpose and are explained in the README and architecture note: real-time co-editing and presence (concurrent saves are last-write-wins), comments, sign-up, images and tables, public link sharing.
+Nothing in the core requirements is partial. The following were left out on purpose and are explained in the README and architecture note: live cursors and selections, WebSocket transport (live sync uses one-second polling), comments, sign-up, images and tables, public link sharing.
 
-With another 2–4 hours I would add, in order: a revision check on save so concurrent edits are surfaced rather than overwritten; a "this document changed" prompt via polling; one Playwright end-to-end test of the share flow; sign-up and invitations.
+With another 2–4 hours I would add, in order: live cursors and selections; one Playwright end-to-end test of sharing and live editing; a persistent-connection transport for sync; sign-up and invitations.

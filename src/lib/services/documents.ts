@@ -1,8 +1,9 @@
 import type { JSONContent } from "@tiptap/core";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { requireAccess } from "@/lib/access";
 import type { Db } from "@/lib/db/client";
 import {
+  documentPresence,
   documents,
   documentShares,
   documentVersions,
@@ -15,7 +16,6 @@ import type {
   DocumentSummary,
 } from "@/lib/types";
 import { DEFAULT_TITLE } from "@/lib/validation";
-import { snapshotBeforeOverwrite } from "./versions";
 
 export async function listDocuments(db: Db, userId: string): Promise<DocumentList> {
   const owned = await db
@@ -89,36 +89,24 @@ export async function getDocument(
 }
 
 /**
- * Saves a new title and/or content. Concurrent saves are last-write-wins;
- * the automatic version snapshot is what protects against losing work.
+ * Renames a document. Content is never written here: once a document exists
+ * its content changes only through the sync service, which keeps the JSON
+ * snapshot and the live-editing state in step.
  */
-export async function updateDocument(
+export async function renameDocument(
   db: Db,
   userId: string,
   documentId: string,
-  patch: { title?: string; content?: JSONContent },
+  title: string,
 ): Promise<DocumentSummary> {
-  const { document } = await requireAccess(db, userId, documentId, "write");
+  await requireAccess(db, userId, documentId, "write");
   const now = new Date();
-
-  if (patch.content !== undefined) {
-    await snapshotBeforeOverwrite(db, document, patch.content, userId, now);
-  }
-
   await db
     .update(documents)
-    .set({
-      ...(patch.title !== undefined ? { title: patch.title } : {}),
-      ...(patch.content !== undefined ? { content: patch.content } : {}),
-      updatedAt: now,
-    })
+    // Bumping the revision lets open editors pick up the new title.
+    .set({ title, updatedAt: now, revision: sql`${documents.revision} + 1` })
     .where(eq(documents.id, documentId));
-
-  return {
-    id: documentId,
-    title: patch.title ?? document.title,
-    updatedAt: now.toISOString(),
-  };
+  return { id: documentId, title, updatedAt: now.toISOString() };
 }
 
 export async function deleteDocument(
@@ -131,6 +119,7 @@ export async function deleteDocument(
   // pragma being enabled on every connection.
   await db.batch([
     db.delete(documentShares).where(eq(documentShares.documentId, documentId)),
+    db.delete(documentPresence).where(eq(documentPresence.documentId, documentId)),
     db.delete(documentVersions).where(eq(documentVersions.documentId, documentId)),
     db.delete(documents).where(eq(documents.id, documentId)),
   ]);

@@ -8,18 +8,19 @@ import { Dialog } from "@/components/ui/Dialog";
 import { InlineError } from "@/components/ui/Feedback";
 import { api, errorMessage } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
-import type { DocumentDetail, VersionDetail, VersionSummary } from "@/lib/types";
+import type { VersionDetail, VersionSummary } from "@/lib/types";
 
 export function VersionHistoryDialog({
   documentId,
   open,
   onClose,
-  onRestored,
+  onRestore,
 }: {
   documentId: string;
   open: boolean;
   onClose: () => void;
-  onRestored: (document: DocumentDetail) => void;
+  /** Receives the version to put back; the editor applies it. */
+  onRestore: (version: VersionDetail) => void;
 }) {
   const versionsUrl = `/api/documents/${documentId}/versions`;
 
@@ -79,13 +80,15 @@ export function VersionHistoryDialog({
     setError(null);
     setRestoringId(version.id);
     try {
-      const { document } = await api<{ document: DocumentDetail }>(
+      // The server keeps the current state in the history first, then hands
+      // back the content to restore.
+      const { version: toRestore } = await api<{ version: VersionDetail }>(
         `${versionsUrl}/${version.id}/restore`,
         { method: "POST" },
       );
       setVersions(null);
       setPreview(null);
-      onRestored(document);
+      onRestore(toRestore);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {

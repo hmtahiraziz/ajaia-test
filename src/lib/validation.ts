@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { z } from "zod";
+import { base64ToBytes } from "@/lib/base64";
 import { SHARE_ROLES } from "@/lib/db/schema";
 import { isValidDocumentContent } from "@/lib/editor/extensions";
 import {
@@ -40,15 +41,30 @@ export const createDocumentSchema = z.object({
   content: contentSchema.optional(),
 });
 
-export const updateDocumentSchema = z
-  .object({
-    title: titleSchema.optional(),
-    content: contentSchema.optional(),
-  })
-  .refine(
-    (value) => value.title !== undefined || value.content !== undefined,
-    "Nothing to update: send a title, content, or both.",
-  );
+export const renameDocumentSchema = z.object({ title: titleSchema });
+
+/** Generous cap for one sync request; the content itself is limited to 1 MB. */
+const SYNC_BASE64_MAX_LENGTH = 3_000_000;
+
+const base64Bytes = z
+  .string({ error: "Expected base64 data." })
+  .max(SYNC_BASE64_MAX_LENGTH, "This change is too large to save in one request.")
+  .transform((value, context) => {
+    try {
+      return base64ToBytes(value);
+    } catch {
+      context.addIssue({ code: "custom", message: "Expected base64 data." });
+      return z.NEVER;
+    }
+  });
+
+export const syncSchema = z.object({
+  update: base64Bytes.optional(),
+  stateVector: base64Bytes,
+  title: titleSchema.optional(),
+  revision: z.number().int().nonnegative().optional(),
+  presence: z.boolean().optional(),
+});
 
 export const shareRoleSchema = z.enum(SHARE_ROLES, {
   error: "Role must be “viewer” or “editor”.",
@@ -66,5 +82,4 @@ export const createShareSchema = z.object({
 export const updateShareSchema = z.object({ role: shareRoleSchema });
 
 export type CreateDocumentInput = z.infer<typeof createDocumentSchema>;
-export type UpdateDocumentInput = z.infer<typeof updateDocumentSchema>;
 export type CreateShareInput = z.infer<typeof createShareSchema>;

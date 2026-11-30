@@ -16,17 +16,19 @@ import {
 import { SaveIndicator } from "@/components/editor/SaveIndicator";
 import { ShareDialog } from "@/components/editor/ShareDialog";
 import { Toolbar } from "@/components/editor/Toolbar";
-import { useAutosave } from "@/components/editor/useAutosave";
+import { useDocumentSync } from "@/components/editor/useDocumentSync";
 import { VersionHistoryDialog } from "@/components/editor/VersionHistoryDialog";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Feedback";
 import { useToast } from "@/components/ui/Toast";
+import { initials } from "@/lib/client/format";
 import { hardNavigate } from "@/lib/client/navigation";
-import { editorExtensions } from "@/lib/editor/extensions";
-import type { DocumentDetail } from "@/lib/types";
+import { createCollabSession } from "@/lib/client/sync-engine";
+import { createCollaborativeExtensions } from "@/lib/collab/extensions";
+import type { EditorDocument, VersionDetail } from "@/lib/types";
 import { DEFAULT_TITLE, TITLE_MAX_LENGTH } from "@/lib/validation-limits";
 
-export function DocumentEditor({ initialDocument }: { initialDocument: DocumentDetail }) {
+export function DocumentEditor({ initialDocument }: { initialDocument: EditorDocument }) {
   const { id, role, owner } = initialDocument;
   const canEdit = role !== "viewer";
   const isOwner = role === "owner";
@@ -37,23 +39,24 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
   const [shareOpen, setShareOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
 
+  // The shared (Yjs) document. Created once from the state the server sent
+  // with the page; from then on it is kept in step by live sync.
+  const [session] = useState(() => createCollabSession(initialDocument));
+
   const extensions = useMemo(
     () => [
-      ...editorExtensions,
+      ...createCollaborativeExtensions(session.ydoc),
       Placeholder.configure({
         placeholder: canEdit ? "Start writing…" : "This document is empty.",
       }),
     ],
-    [canEdit],
+    [canEdit, session],
   );
 
-  // The editor and the autosave hook need each other, so the save callback
-  // goes through a ref that is filled in once both exist.
-  const saveContentRef = useRef<() => void>(() => {});
-
+  // No `content` here: the editor renders whatever the shared document
+  // holds, including edits arriving from other people.
   const editor = useEditor({
     extensions,
-    content: initialDocument.content,
     editable: canEdit,
     // Render on the client only; avoids a server/client markup mismatch.
     immediatelyRender: false,
@@ -65,14 +68,21 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
         "aria-label": "Document content",
       },
     },
-    onUpdate: () => saveContentRef.current(),
   });
 
-  const getContent = useCallback(() => editor?.getJSON() ?? null, [editor]);
-  const { status, saveTitle, saveContent, flush } = useAutosave(id, getContent);
-  useEffect(() => {
-    saveContentRef.current = saveContent;
-  }, [saveContent]);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const handleRemoteTitle = useCallback((remoteTitle: string) => {
+    // Don't change the field under someone who is typing in it.
+    if (document.activeElement === titleInputRef.current) return;
+    setTitle(remoteTitle);
+  }, []);
+
+  const { status, collaborators, saveTitle, flush, retry } = useDocumentSync({
+    documentId: id,
+    session,
+    role,
+    onRemoteTitle: handleRemoteTitle,
+  });
 
   // Cmd/Ctrl+S saves immediately instead of opening the browser's save dialog.
   useEffect(() => {
@@ -123,8 +133,10 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
     hardNavigate(`/api/documents/${id}/export?format=md`);
   }
 
-  function handleRestored(restored: DocumentDetail) {
-    editor?.commands.setContent(restored.content, { emitUpdate: false });
+  function handleRestore(version: VersionDetail) {
+    // An ordinary edit to the shared document: it is saved, and shown to
+    // anyone else who has the document open, like any other change.
+    editor?.commands.setContent(version.content);
     setHistoryOpen(false);
     toast.success("Version restored.");
   }
@@ -149,6 +161,7 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
             </label>
             <input
               id="document-title"
+              ref={titleInputRef}
               value={title}
               readOnly={!canEdit}
               maxLength={TITLE_MAX_LENGTH}
@@ -167,7 +180,7 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
             />
             <div className="px-2">
               {canEdit ? (
-                <SaveIndicator status={status} onRetry={() => void flush()} />
+                <SaveIndicator status={status} onRetry={retry} />
               ) : (
                 <p className="text-sm text-muted">Owned by {owner.name}</p>
               )}
@@ -175,6 +188,23 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {collaborators.length > 0 && (
+              <ul
+                aria-label="Also in this document"
+                className="flex items-center -space-x-1.5"
+              >
+                {collaborators.map((person) => (
+                  <li
+                    key={person.id}
+                    title={`${person.name} is here`}
+                    className="grid size-8 place-items-center rounded-full bg-accent-soft text-xs font-semibold text-accent-strong ring-2 ring-surface"
+                  >
+                    <span aria-hidden>{initials(person.name)}</span>
+                    <span className="sr-only">{person.name}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {!isOwner && (
               <Badge tone={canEdit ? "accent" : "neutral"}>
                 {canEdit ? `Shared by ${owner.name} · Can edit` : "View only"}
@@ -266,7 +296,7 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
           documentId={id}
           open={historyOpen}
           onClose={() => setHistoryOpen(false)}
-          onRestored={handleRestored}
+          onRestore={handleRestore}
         />
       )}
     </div>

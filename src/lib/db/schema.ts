@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import {
+  blob,
   index,
   integer,
   primaryKey,
@@ -26,12 +27,38 @@ export const documents = sqliteTable(
       .notNull()
       .references(() => users.id),
     title: text("title").notNull(),
-    /** Tiptap / ProseMirror document JSON. */
+    /**
+     * Tiptap / ProseMirror document JSON. Always a readable snapshot of the
+     * document: used for lists, export, version history and validation.
+     */
     content: text("content", { mode: "json" }).$type<JSONContent>().notNull(),
+    /**
+     * Yjs state for live co-editing. Null until the document is first opened
+     * in the editor, when it is built from `content`. From then on the two
+     * are written together, so `content` always mirrors this state.
+     */
+    ydocState: blob("ydoc_state", { mode: "buffer" }),
+    /** Bumped on every write; used for compare-and-swap and cheap "anything new?" polls. */
+    revision: integer("revision").notNull().default(0),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [index("documents_owner_idx").on(table.ownerId)],
+);
+
+/** Who has a document open right now (heartbeat rows, pruned by age on read). */
+export const documentPresence = sqliteTable(
+  "document_presence",
+  {
+    documentId: text("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.documentId, table.userId] })],
 );
 
 export const documentShares = sqliteTable(

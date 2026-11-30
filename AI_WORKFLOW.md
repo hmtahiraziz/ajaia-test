@@ -14,11 +14,12 @@ I used the agent as the implementer and kept the product decisions.
 - **Plan first.** Before any code, I had it produce a written plan from the brief: scope, data model, access rules, build order, verification steps and risks. I chose the stack (Next.js full stack), the deployment path (Vercel + Turso, so reviewers need no local services), and which stretch items to allow, and approved the plan before it started.
 - **Backend before UI.** The plan's build order put the data layer, access control and services first, with tests, then the HTTP API (exercised with curl), and only then the interface. Problems were found at the cheapest layer.
 - **Small commits** at each step, so the history shows the order things were built in.
+- **Testing it myself changed the scope.** The approved plan cut real-time editing. When I tried the build with two windows side by side, edits in one did not show in the other until a reload, and that read as broken. I sent that back as a requirement. The cheap fix, re-fetching the document on a timer, was not used, because two people typing at once would overwrite each other; the agent implemented a CRDT (Yjs) synced over a polling endpoint instead, since the deployment target has no WebSockets.
 
 ## Where AI materially sped things up
 
 - **Scaffolding and boilerplate**: schema, migrations, seed script, route handlers, and the dialog/toast/button primitives were produced in minutes rather than hours.
-- **Test coverage**: 30 tests across permissions, import, export, versions and validation, written alongside the code they cover.
+- **Test coverage**: 40 tests across permissions, live sync, import, export, versions and validation, written alongside the code they cover. The live-sync tests use a simulated second editor that speaks the real protocol, which made "two people type at once" a unit test.
 - **Reading unfamiliar framework changes.** Next.js 16 ships its docs inside the package and changed several things (Cache Components on by default, `middleware` renamed to `proxy`, pages kept mounted when hidden). The agent read the bundled docs before writing pages instead of relying on older patterns.
 - **Documentation**: first drafts of the README and architecture note, written from the code as built.
 
@@ -36,13 +37,15 @@ These are the concrete cases from this build where the first output was wrong an
 | Data loading written as effects that set state synchronously | The React lint rule failed | Effects that subscribe and update state from the response, with cancellation |
 | Server validation that accepted a `javascript:` link (the editor refused to render it, but it was still stored) | A targeted check of what the validator accepted | Reject unsafe link protocols at the server boundary; skip them on export; tests for both |
 | A speculative `serverExternalPackages` setting added "to be safe" for the import libraries | It was unverified, and the build already passed without it | Removed; instead ran a production build locally and tested import against it |
+| After rewriting a server module while the dev server was running, "restore version" returned a 500 (`prepareRestore is not a function`) although tests and the type checker were clean | Reading the server log instead of assuming a code bug | It was the dev server holding a stale module. Restarting it then caused open pages to reload in a loop; file-change tracing showed no source was changing, and clearing the dev cache fixed it. Confirmed against a production build that neither problem exists outside dev mode |
+| Yjs loaded three times in one server process (Next.js bundles pages, route handlers and server-rendered components separately), which Yjs warns can break its type checks | A warning in the dev log during the live-sync work | Yjs configured as an external server package so there is one copy; verified the warning is gone in dev and in the production build |
 | Undo/Redo buttons announced as toggle buttons (`aria-pressed`); the "Remove" action lost its red color to a class conflict | Reading the accessibility tree and screenshots | Only real toggles are marked pressed; a dedicated button variant |
 
 Things deliberately *not* accepted from the default path: an in-memory test database (libSQL's in-memory mode does not share state across connections reliably, so tests use a temp-file database built from the real migrations), and storing document content as HTML (JSON validated against the editor schema avoids sanitizing HTML at all).
 
 ## How correctness, UX and reliability were verified
 
-- **Automated**: `npm test` (30 tests against a real SQLite database created from the production migrations), `npm run lint`, `npm run typecheck`, and `npm run build`, all clean. The same four run in GitHub Actions.
+- **Automated**: `npm test` (40 tests against a real SQLite database created from the production migrations), `npm run lint`, `npm run typecheck`, and `npm run build`, all clean. The same four run in GitHub Actions.
 - **API level**: every route was called with curl as two different users, including the failure paths: no session, wrong password, invalid JSON, invalid content, empty title, unknown share email, viewer attempting to edit, editor attempting to share, access after revocation, unsupported and oversized uploads.
 - **In the browser**, as Alice and then as Bob:
   - typed text and applied bold, italic, underline, a heading and a numbered list, reloaded, and confirmed the stored markup matched;
@@ -51,10 +54,18 @@ Things deliberately *not* accepted from the default path: an in-memory test data
   - shared as viewer and confirmed the document appeared under "Shared with me", opened read-only, had no toolbar, and ignored typing;
   - created, previewed and restored a version, and confirmed the restore persisted after reload;
   - checked the dashboard and editor at phone width for overflow.
-- **Production mode**: built and served the production build locally and re-ran login and `.md`/`.docx` import against it, since development mode can hide bundling problems.
+- **Live editing**, with one user in the browser and a second user driven by a script speaking the sync protocol over HTTP:
+  - the second user's lines appeared in the open page about a second after each was sent, with no reload, in a read-only (viewer) page and in an editable one;
+  - text typed in the browser reached the second user within two polls, and a rename propagated;
+  - both typed during the same seconds and every edit survived, with the browser cursor staying where it was;
+  - Undo removed only the browser user's own last edit;
+  - each side saw the other in the presence list; a viewer's attempt to write got a 403;
+  - changing a user's role while they had the document open switched their page between read-only and editable by itself.
+- **Production mode**: built and served the production build locally and re-ran login, `.md`/`.docx` import and live sync against it, since development mode can hide bundling problems.
 
 ## What was not verified
 
 - No automated browser test exists; UI flows were checked by hand as above.
-- Two people editing the same document at the same moment was not tested beyond confirming the documented last-write-wins behaviour.
+- Live editing was verified with one real browser plus a scripted second client, and by unit tests of the merge. Two real browsers typing into the same paragraph at the same instant was not driven automatically.
+- Live sync has not been load-tested; it was exercised with two or three clients.
 - `.docx` import was tested with a constructed fixture, not a wide sample of real-world Word files.

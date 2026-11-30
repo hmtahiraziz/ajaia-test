@@ -4,12 +4,12 @@
 
 The brief rewards a coherent slice over breadth, so I ordered the work by what a reviewer would actually exercise:
 
-1. **Not losing what people write.** An editor that drops text is worthless whatever else it does. Autosave is serialized (one request in flight, newer edits queued), failures stay pending and are retried, the save state is always visible, and version history can bring back overwritten content.
+1. **Not losing what people write.** An editor that drops text is worthless whatever else it does. The document is a CRDT, so concurrent edits merge instead of overwriting; saves are idempotent and retried until acknowledged; the save state is always visible; and version history can bring back earlier content.
 2. **Access logic that is correct, not just present.** Sharing is the "full stack" part of the brief. All permission decisions live in one module and are covered by tests, including the cases that are easy to get wrong (a non-shared user probing for a document, an editor trying to share, a version id from another document).
 3. **File upload that produces something useful.** Uploading a `.docx` or `.md` and getting a properly structured, editable document is more product-relevant than attaching a blob.
 4. **Low reviewer friction.** One-click demo accounts, no services to install locally, a seeded document that explains what to try.
 
-Real-time co-editing was the main thing I cut. Done properly it needs a CRDT (Yjs), a persistent connection and a different deployment shape; done badly it corrupts documents. Role-based sharing, Markdown export and version history were cheaper and each deepens a core flow.
+Real-time co-editing was originally cut: the first version saved whole documents and showed other people's changes only on reload. Testing it with two windows side by side made it obvious that this reads as broken in a "collaborative" editor, so it was added, done properly with a CRDT rather than as a refresh-on-change shortcut that would lose text when two people type at once. What is still cut is listed at the end.
 
 ## Stack
 
@@ -17,6 +17,7 @@ Real-time co-editing was the main thing I cut. Done properly it needs a CRDT (Yj
 | --- | --- | --- |
 | App | Next.js 16 (App Router), React 19, TypeScript strict | One codebase and one deployment for UI and API |
 | Editor | Tiptap 3 (ProseMirror) | Schema-based document model; the same schema runs on the server |
+| Co-editing | Yjs (CRDT) over a short-polling HTTP endpoint | Merges concurrent edits; needs no WebSocket, so it runs on serverless |
 | Data | SQLite via libSQL + Drizzle ORM | A file locally (zero setup), Turso in production, same driver and SQL |
 | Auth | Seeded accounts, scrypt password hashes, signed HTTP-only JWT cookie (`jose`) | Enough to demonstrate multi-user access without building account management |
 | Validation | Zod at every route boundary | Typed inputs inside, user-facing messages outside |
@@ -39,7 +40,10 @@ Browser ── fetch ──▶ Route handler ──▶ Service ──▶ access.
 
 ```
 users              (id, email UNIQUE, name, password_hash, created_at)
-documents          (id, owner_id → users, title, content JSON, created_at, updated_at)
+documents          (id, owner_id → users, title, content JSON, ydoc_state BLOB, revision,
+                    created_at, updated_at)
+document_presence  (document_id → documents, user_id → users, last_seen_at)
+                   PRIMARY KEY (document_id, user_id)
 document_shares    (document_id → documents, user_id → users, role, created_at)
                    PRIMARY KEY (document_id, user_id)
 document_versions  (id, document_id → documents, title, content JSON, created_by → users, created_at)
@@ -48,6 +52,8 @@ document_versions  (id, document_id → documents, title, content JSON, created_
 Ownership is a column on the document; shares only ever grant `viewer` or `editor`. That makes "exactly one owner" a property of the schema rather than something code has to maintain, and the composite primary key makes duplicate shares impossible.
 
 **Content is stored as Tiptap/ProseMirror JSON, not HTML.** Structure is preserved exactly, nothing is ever rendered from stored HTML (so there is no stored-XSS surface to sanitize), and the server can validate a save against the real schema.
+
+**Each document has two representations, written together.** `ydoc_state` is the Yjs state used for live editing; `content` is the readable JSON snapshot derived from it on every write. Lists, export, version history and validation all read `content` and never need to know about Yjs. `ydoc_state` is created lazily, on the server, the first time a document is opened, so every client starts from the same shared history (two clients each converting the JSON themselves would duplicate the content when merged).
 
 ## Access model
 
@@ -63,12 +69,27 @@ Ownership is a column on the document; shares only ever grant `viewer` or `edito
 - Insufficient role returns **403** with a message the UI shows as-is.
 - The UI hides what you cannot do, but that is presentation only. Every API call re-checks on the server, and the session user is re-read from the database on each request.
 
-## Editing and saving
+## Editing, saving and live sync
 
-- The editor schema is defined once (`src/lib/editor/extensions.ts`) and used by the browser editor, the server-side import, and server-side validation of every save. Anything the server stores is something the editor can render.
-- Saves are validated server-side: must parse against the schema, at most 1 MB, and links may only use `http`, `https`, `mailto` or `tel`.
-- Autosave (`useAutosave`) debounces by one second, sends at most one request at a time, and reads the latest content at send time rather than queueing stale snapshots. An older save can therefore never land after a newer one from the same tab.
-- Concurrent edits from different people are last-write-wins. This is a deliberate cut, documented in the README, with version history as the recovery path.
+The editor schema is defined once (`src/lib/editor/extensions.ts`) and used by the browser editor, the server-side import, and server-side validation of every write. Anything the server stores is something the editor can render.
+
+**The protocol** is one endpoint, `POST /api/documents/:id/sync`, called by every open editor about once a second and sooner after a local edit:
+
+```
+client → { update?: edits since last acknowledged round,
+           stateVector: what the client already has,
+           title?, revision, presence? }
+server → { update: everything the client is missing, revision, title, role, collaborators? }
+```
+
+- **Why this is safe.** Yjs updates commute and are idempotent. A request that is retried, duplicated, or raced by another editor cannot lose or double-apply text, so the client simply resends until acknowledged. This is what makes plain HTTP good enough.
+- **Server writes are compare-and-swap** on `revision`: load state, merge the update, write only if the revision is unchanged, otherwise reload and merge again. Two simultaneous requests can never overwrite each other's state.
+- **Every write is validated** after merging: the result must parse against the editor schema, stay under 1 MB, and contain no links other than `http`, `https`, `mailto` or `tel`. An update that would produce anything else is rejected and nothing is stored.
+- **Access is checked on every round.** Pulling needs read access; pushing edits or a title needs write access. The response carries the caller's current role, so a role change or revocation takes effect in an open page within a second.
+- **Cheap when idle.** If the client's revision matches, the server answers without decoding the document. Polling slows after 30 seconds without changes and stops while the tab is hidden.
+- **Presence** is a heartbeat row per user and document, refreshed every five seconds and ignored after fifteen.
+
+**Why polling rather than WebSockets:** the app deploys to serverless functions, which cannot hold connections open. Short polling costs about a second of latency and one small request per second per open editor; in exchange there is no extra service to run or pay for. The protocol does not depend on the transport, so it could move to a WebSocket unchanged.
 
 ## File import
 
@@ -78,17 +99,20 @@ Parsing against the schema is what makes import safe: scripts, images, inline st
 
 ## Version history
 
-Before content is overwritten, the outgoing state is snapshotted if it has text, differs from the incoming content, and no snapshot was taken in the last five minutes. Autosave fires constantly, so "a version per save" would be noise; a time window gives useful restore points cheaply. Restoring always snapshots the current state first, so a restore can be undone. Only the newest 20 versions per document are kept.
+Before content changes, the outgoing state is snapshotted if it has text, differs from the incoming content, and no snapshot was taken in the last five minutes. Autosave fires constantly, so "a version per save" would be noise; a time window gives useful restore points cheaply. Restoring always snapshots the current state first, so a restore can be undone. The restored content is then applied by the editor as an ordinary edit to the shared document, so it reaches everyone who has it open. Only the newest 20 versions per document are kept.
 
 ## Framework-specific decisions
 
 - Next.js 16 enables Cache Components by default, which prerenders a static shell and requires request-time data to sit behind `<Suspense>`. Every page here is per-user, so pages are a static shell plus one suspended, request-time component, and nothing uses `use cache`.
-- With that setting the router keeps previous pages mounted but hidden. Two consequences are handled explicitly: transient "busy" UI state is cleared when an action finishes rather than left set on navigation, and the editor is keyed on the document's saved revision so re-opening a document always starts from the latest server state.
+- With that setting the router keeps previous pages mounted but hidden. Two consequences are handled explicitly: transient "busy" UI state is cleared when an action finishes rather than left set on navigation, and the sync engine is stopped when the editor is hidden and resumes (catching up from the server) when it is shown again.
+- Next.js bundles server components, route handlers and server-rendered client components separately, which would load three copies of Yjs into one process. Yjs is therefore loaded as an external package on the server so there is exactly one.
 - Signing in and out do a full page load, so nothing cached for one user can be shown to the next.
 
 ## Trade-offs I would revisit
 
-- **Last-write-wins.** The first improvement would be a revision check on save, then live updates.
+- **Polling.** Fine at this scale; at real scale I would move sync to a persistent connection and keep documents in memory between writes instead of loading the state per request.
+- **No live cursors.** Presence shows who is here, not where they are.
+- **Yjs state grows** with edit history (deletions leave small markers). It would need periodic compaction for very long-lived documents.
 - **JWT sessions cannot be revoked individually.** Acceptable for seeded demo accounts; real accounts would want server-side sessions.
 - **Version pruning and snapshotting are not in one transaction.** A failure between them leaves at worst an extra version; I chose simplicity over a transaction here.
 - **No end-to-end browser test.** The service-level tests cover the logic; the UI flows were verified by hand in a browser (see AI_WORKFLOW.md).

@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDocument, getDocument, updateDocument } from "@/lib/services/documents";
+import { createDocument, getDocument, renameDocument } from "@/lib/services/documents";
 import { addShare } from "@/lib/services/shares";
-import { listVersions, restoreVersion } from "@/lib/services/versions";
+import { listVersions, prepareRestore } from "@/lib/services/versions";
 import {
   ALICE,
   BOB,
   createTestDb,
   insertTestUsers,
   paragraphDoc,
+  writeParagraph,
   type TestDb,
 } from "./helpers";
 
@@ -25,9 +26,9 @@ describe("version history", () => {
     const { db } = testDb;
     const { id } = await createDocument(db, ALICE, { content: paragraphDoc("original") });
 
-    await updateDocument(db, ALICE, id, { content: paragraphDoc("edit 1") });
-    await updateDocument(db, ALICE, id, { content: paragraphDoc("edit 2") });
-    await updateDocument(db, ALICE, id, { content: paragraphDoc("edit 3") });
+    await writeParagraph(db, ALICE, id, "edit 1");
+    await writeParagraph(db, ALICE, id, "edit 2");
+    await writeParagraph(db, ALICE, id, "edit 3");
 
     const versions = await listVersions(db, ALICE, id);
     expect(versions).toHaveLength(1);
@@ -38,8 +39,8 @@ describe("version history", () => {
     const { db } = testDb;
     const { id } = await createDocument(db, ALICE);
 
-    await updateDocument(db, ALICE, id, { content: paragraphDoc("first words") });
-    await updateDocument(db, ALICE, id, { title: "Renamed" });
+    await writeParagraph(db, ALICE, id, "first words");
+    await renameDocument(db, ALICE, id, "Renamed");
 
     expect(await listVersions(db, ALICE, id)).toEqual([]);
   });
@@ -47,31 +48,36 @@ describe("version history", () => {
   it("restores an earlier version and keeps the replaced state recoverable", async () => {
     const { db } = testDb;
     const { id } = await createDocument(db, ALICE, { content: paragraphDoc("original") });
-    await updateDocument(db, ALICE, id, { content: paragraphDoc("rewritten") });
+    await writeParagraph(db, ALICE, id, "rewritten");
     const [original] = await listVersions(db, ALICE, id);
 
-    await restoreVersion(db, ALICE, id, original.id);
+    // Restoring is two steps: the server keeps the current state and hands
+    // back the old content, then the editor applies it as a normal edit.
+    const toRestore = await prepareRestore(db, ALICE, id, original.id);
+    expect(toRestore.content).toEqual(paragraphDoc("original"));
+    expect(await listVersions(db, ALICE, id)).toHaveLength(2);
 
+    await writeParagraph(db, ALICE, id, "original");
     expect((await getDocument(db, ALICE, id)).content).toEqual(paragraphDoc("original"));
-    // The "rewritten" state was snapshotted before being replaced.
+    // Applying the restore must not add a duplicate of the state just saved.
     expect(await listVersions(db, ALICE, id)).toHaveLength(2);
   });
 
   it("keeps history away from viewers and from other documents", async () => {
     const { db } = testDb;
     const { id } = await createDocument(db, ALICE, { content: paragraphDoc("original") });
-    await updateDocument(db, ALICE, id, { content: paragraphDoc("rewritten") });
+    await writeParagraph(db, ALICE, id, "rewritten");
     const [version] = await listVersions(db, ALICE, id);
     await addShare(db, ALICE, id, { email: "bob@example.com", role: "viewer" });
     const bobsOwn = await createDocument(db, BOB, { content: paragraphDoc("bob's") });
 
     await expect(listVersions(db, BOB, id)).rejects.toMatchObject({ status: 403 });
-    await expect(restoreVersion(db, BOB, id, version.id)).rejects.toMatchObject({
+    await expect(prepareRestore(db, BOB, id, version.id)).rejects.toMatchObject({
       status: 403,
     });
     // A version id from Alice's document cannot be restored into Bob's document.
     await expect(
-      restoreVersion(db, BOB, bobsOwn.id, version.id),
+      prepareRestore(db, BOB, bobsOwn.id, version.id),
     ).rejects.toMatchObject({ status: 404 });
   });
 });

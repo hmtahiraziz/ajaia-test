@@ -1,15 +1,10 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { requireAccess } from "@/lib/access";
 import type { Db } from "@/lib/db/client";
-import {
-  documents,
-  documentVersions,
-  users,
-  type DocumentRow,
-} from "@/lib/db/schema";
+import { documentVersions, users, type DocumentRow } from "@/lib/db/schema";
 import { isEmptyDocument } from "@/lib/editor/extensions";
 import { notFound } from "@/lib/errors";
-import type { DocumentSummary, VersionDetail, VersionSummary } from "@/lib/types";
+import type { VersionDetail, VersionSummary } from "@/lib/types";
 
 /** At most one automatic snapshot per document in this window. */
 export const SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
@@ -144,26 +139,24 @@ export async function getVersion(
 }
 
 /**
- * Replaces the document's content with an earlier version. The current state
- * is always snapshotted first, so a restore can itself be undone.
+ * First half of a restore: keeps the current state as a version (always, so
+ * a restore can itself be undone) and returns the content to restore.
+ *
+ * The content itself is put back by the editor, as an ordinary edit to the
+ * shared document. That way a restore reaches everyone who has the document
+ * open and merges with their work like any other change.
  */
-export async function restoreVersion(
+export async function prepareRestore(
   db: Db,
   userId: string,
   documentId: string,
   versionId: string,
-): Promise<DocumentSummary> {
+): Promise<VersionDetail> {
   const { document } = await requireAccess(db, userId, documentId, "write");
   const version = await findVersion(db, documentId, versionId);
-  const now = new Date();
 
-  await snapshotBeforeOverwrite(db, document, version.content, userId, now, {
+  await snapshotBeforeOverwrite(db, document, version.content, userId, new Date(), {
     force: true,
   });
-  await db
-    .update(documents)
-    .set({ content: version.content, updatedAt: now })
-    .where(eq(documents.id, documentId));
-
-  return { id: document.id, title: document.title, updatedAt: now.toISOString() };
+  return { ...version, createdAt: version.createdAt.toISOString() };
 }

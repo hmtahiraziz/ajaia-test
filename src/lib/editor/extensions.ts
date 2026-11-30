@@ -14,12 +14,12 @@ import { isSafeLinkHref } from "./links";
  */
 export const HEADING_LEVELS = [1, 2, 3] as const;
 
-export const editorExtensions = [
-  StarterKit.configure({
-    heading: { levels: [...HEADING_LEVELS] },
-    link: { openOnClick: false, autolink: true },
-  }),
-];
+export const STARTER_KIT_OPTIONS = {
+  heading: { levels: [...HEADING_LEVELS] },
+  link: { openOnClick: false, autolink: true },
+};
+
+export const editorExtensions = [StarterKit.configure(STARTER_KIT_OPTIONS)];
 
 export const EMPTY_DOCUMENT: JSONContent = {
   type: "doc",

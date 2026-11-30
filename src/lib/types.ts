@@ -32,6 +32,28 @@ export type DocumentDetail = DocumentSummary & {
   owner: PublicUser;
 };
 
+/** What the editor page starts from: metadata plus the shared Yjs state. */
+export type EditorDocument = DocumentSummary & {
+  role: AccessRole;
+  owner: PublicUser;
+  /** Base64-encoded Yjs state. */
+  ydocState: string;
+  revision: number;
+};
+
+export type Collaborator = { id: string; name: string };
+
+/** Response of one sync round (see lib/services/sync.ts). */
+export type SyncResult = {
+  /** Base64 Yjs update with everything the client was missing, if anything. */
+  update: string | null;
+  revision: number;
+  title: string;
+  role: AccessRole;
+  /** Present only when the request asked for presence. */
+  collaborators?: Collaborator[];
+};
+
 export type ShareEntry = PublicUser & { role: ShareRole };
 
 export type VersionSummary = {

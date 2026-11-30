@@ -1,5 +1,5 @@
 import { Check, CircleAlert, LoaderCircle } from "lucide-react";
-import type { SaveStatus } from "@/components/editor/useAutosave";
+import type { SaveStatus } from "@/lib/client/sync-engine";
 
 export function SaveIndicator({
   status,
