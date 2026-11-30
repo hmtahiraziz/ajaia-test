@@ -85,7 +85,11 @@ async function docxToDocument(bytes: Uint8Array): Promise<JSONContent> {
     );
   }
   try {
-    const { value: html } = await mammoth.convertToHtml({ buffer: Buffer.from(bytes) });
+    const { value: html } = await mammoth.convertToHtml(
+      { buffer: Buffer.from(bytes) },
+      // mammoth drops underline unless asked to keep it.
+      { styleMap: ["u => u"] },
+    );
     return htmlToDocument(html);
   } catch {
     throw badRequest(

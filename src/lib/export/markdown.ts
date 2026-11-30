@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { isSafeLinkHref } from "@/lib/editor/links";
 
 /**
  * Serializes a document to Markdown. Pure and dependency-free so it is easy
@@ -25,7 +26,7 @@ function wrapWithMark(text: string, mark: Mark): string {
     case "underline":
       return `<u>${text}</u>`;
     case "link":
-      return `[${text}](${String(mark.attrs?.href ?? "")})`;
+      return isSafeLinkHref(mark.attrs?.href) ? `[${text}](${mark.attrs.href})` : text;
     default:
       return text;
   }

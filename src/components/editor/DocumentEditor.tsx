@@ -4,7 +4,15 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { Placeholder } from "@tiptap/extensions";
 import { ArrowLeft, Download, Eye, History, Share2 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { SaveIndicator } from "@/components/editor/SaveIndicator";
 import { ShareDialog } from "@/components/editor/ShareDialog";
 import { Toolbar } from "@/components/editor/Toolbar";
@@ -23,6 +31,7 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
   const canEdit = role !== "viewer";
   const isOwner = role === "owner";
   const toast = useToast();
+  const router = useRouter();
 
   const [title, setTitle] = useState(initialDocument.title);
   const [shareOpen, setShareOpen] = useState(false);
@@ -91,6 +100,14 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
     }
   }
 
+  /** Leaves for the document list only after pending edits are saved. */
+  async function backToDocuments(event: MouseEvent<HTMLAnchorElement>) {
+    if (status.state === "saved") return; // nothing to wait for; let the link work
+    event.preventDefault();
+    await flush();
+    router.push("/");
+  }
+
   async function openHistory() {
     // Make sure the server has the latest edits before showing history.
     await flush();
@@ -118,6 +135,7 @@ export function DocumentEditor({ initialDocument }: { initialDocument: DocumentD
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
           <Link
             href="/"
+            onClick={backToDocuments}
             aria-label="Back to documents"
             title="Back to documents"
             className="grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-sunken hover:text-ink"

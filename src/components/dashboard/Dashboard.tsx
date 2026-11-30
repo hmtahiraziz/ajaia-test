@@ -2,7 +2,7 @@
 
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { DeleteDocumentDialog } from "@/components/dashboard/DeleteDocumentDialog";
 import { OwnedDocumentRow, SharedDocumentRow } from "@/components/dashboard/DocumentRow";
 import { UploadButton } from "@/components/dashboard/UploadButton";
@@ -18,6 +18,10 @@ export function Dashboard({ initialDocuments }: { initialDocuments: DocumentList
   const toast = useToast();
   const [documents, setDocuments] = useState(initialDocuments);
   const [creating, setCreating] = useState(false);
+  // Next.js keeps this page mounted (hidden) while the editor is open, so
+  // "busy" flags must be cleared explicitly rather than left set on the way
+  // out. The transition covers the time the navigation itself takes.
+  const [navigating, startNavigation] = useTransition();
   const [actionError, setActionError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<DocumentSummary | null>(null);
 
@@ -58,11 +62,16 @@ export function Dashboard({ initialDocuments }: { initialDocuments: DocumentList
         method: "POST",
         body: jsonBody({}),
       });
-      router.push(`/docs/${document.id}`);
+      openDocument(document.id);
     } catch (caught) {
       setActionError(errorMessage(caught));
+    } finally {
       setCreating(false);
     }
+  }
+
+  function openDocument(id: string) {
+    startNavigation(() => router.push(`/docs/${id}`));
   }
 
   async function renameDocument(id: string, title: string) {
@@ -93,13 +102,15 @@ export function Dashboard({ initialDocuments }: { initialDocuments: DocumentList
         <div className="flex flex-col gap-2 sm:items-end">
           <div className="flex flex-wrap gap-2">
             <UploadButton
-              onUploaded={(document) => router.push(`/docs/${document.id}`)}
+              onUploaded={(document) => openDocument(document.id)}
               onError={setActionError}
+              disabled={creating || navigating}
             />
             <Button
               variant="primary"
               onClick={createDocument}
               loading={creating}
+              disabled={navigating}
               icon={<Plus className="size-4" aria-hidden />}
             >
               New document

@@ -1,6 +1,7 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Schema } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
+import { isSafeLinkHref } from "./links";
 
 /**
  * The document schema, shared by the browser editor, the server-side file
@@ -34,13 +35,26 @@ export function getDocumentSchema(): Schema {
 
 /**
  * True when `content` is a structurally valid document for our schema:
- * known node and mark types, valid nesting, valid attributes.
+ * known node and mark types, valid nesting, valid attributes, and no link
+ * that could run script. The editor already refuses to render such links;
+ * rejecting them here means they are never stored in the first place.
  */
 export function isValidDocumentContent(content: unknown): content is JSONContent {
   try {
     const node = getDocumentSchema().nodeFromJSON(content);
     node.check();
-    return node.type.name === "doc";
+    if (node.type.name !== "doc") return false;
+
+    let hasUnsafeLink = false;
+    node.descendants((child) => {
+      for (const mark of child.marks) {
+        if (mark.type.name === "link" && !isSafeLinkHref(mark.attrs.href)) {
+          hasUnsafeLink = true;
+        }
+      }
+      return !hasUnsafeLink;
+    });
+    return !hasUnsafeLink;
   } catch {
     return false;
   }

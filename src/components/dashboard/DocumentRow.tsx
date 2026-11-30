@@ -99,6 +99,8 @@ export function OwnedDocumentRow({
           <input
             id={`rename-${document.id}`}
             autoFocus
+            // Pre-select so typing replaces the old title straight away.
+            onFocus={(event) => event.target.select()}
             value={draft}
             maxLength={TITLE_MAX_LENGTH}
             onChange={(event) => setDraft(event.target.value)}

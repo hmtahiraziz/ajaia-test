@@ -28,9 +28,11 @@ function validateFile(file: File): string | null {
 export function UploadButton({
   onUploaded,
   onError,
+  disabled = false,
 }: {
   onUploaded: (document: DocumentSummary) => void;
   onError: (message: string | null) => void;
+  disabled?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -59,6 +61,7 @@ export function UploadButton({
       onUploaded(document);
     } catch (caught) {
       onError(errorMessage(caught));
+    } finally {
       setUploading(false);
     }
   }
@@ -77,6 +80,7 @@ export function UploadButton({
       <Button
         onClick={() => inputRef.current?.click()}
         loading={uploading}
+        disabled={disabled}
         icon={<Upload className="size-4" aria-hidden />}
       >
         {uploading ? "Uploading…" : "Upload file"}

@@ -25,7 +25,15 @@ async function DocumentLoader({ params }: { params: Params }) {
     if (error instanceof AppError && error.status === 404) notFound();
     throw error;
   }
-  return <DocumentEditor key={document.id} initialDocument={document} />;
+  // Keyed on the saved revision: whenever the server sends a newer version
+  // (for example, re-opening a document someone else edited), the editor
+  // starts fresh from it instead of keeping stale in-memory content.
+  return (
+    <DocumentEditor
+      key={`${document.id}:${document.updatedAt}`}
+      initialDocument={document}
+    />
+  );
 }
 
 function EditorSkeleton() {
