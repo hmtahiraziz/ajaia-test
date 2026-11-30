@@ -2,10 +2,13 @@ import type { JSONContent } from "@tiptap/core";
 import { z } from "zod";
 import { SHARE_ROLES } from "@/lib/db/schema";
 import { isValidDocumentContent } from "@/lib/editor/extensions";
+import {
+  CONTENT_MAX_BYTES,
+  DEFAULT_TITLE,
+  TITLE_MAX_LENGTH,
+} from "@/lib/validation-limits";
 
-export const TITLE_MAX_LENGTH = 200;
-export const CONTENT_MAX_BYTES = 1_000_000;
-export const DEFAULT_TITLE = "Untitled document";
+export { CONTENT_MAX_BYTES, DEFAULT_TITLE, TITLE_MAX_LENGTH };
 
 export const titleSchema = z
   .string({ error: "Title must be text." })

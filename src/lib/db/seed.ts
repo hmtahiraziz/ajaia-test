@@ -1,19 +1,8 @@
 import { eq } from "drizzle-orm";
 import { hashPassword } from "@/lib/auth/password";
+import { DEMO_PASSWORD, DEMO_USERS } from "@/lib/demo-accounts";
 import type { Db } from "./client";
 import { documents, users } from "./schema";
-
-/**
- * Demo accounts for reviewers. These are intentionally public: they are shown
- * on the login page and in the README so sharing can be tested end to end.
- */
-export const DEMO_PASSWORD = "demo1234";
-
-export const DEMO_USERS = [
-  { id: "user_alice", name: "Alice Johnson", email: "alice@example.com" },
-  { id: "user_bob", name: "Bob Martinez", email: "bob@example.com" },
-  { id: "user_carol", name: "Carol Nguyen", email: "carol@example.com" },
-] as const;
 
 const WELCOME_DOCUMENT_ID = "doc_welcome";
 

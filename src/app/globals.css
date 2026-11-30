@@ -1,26 +1,186 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
+/*
+ * Design tokens. One warm neutral base, one accent (teal), semantic colors.
+ * Everything in the UI uses these names, e.g. `bg-canvas`, `text-muted`.
+ */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* Not `inline`: these must exist as real CSS variables for the rules below. */
+@theme {
+  --color-canvas: #f5f4f0;
+  --color-surface: #ffffff;
+  --color-sunken: #eeece6;
+  --color-ink: #1c1b18;
+  --color-muted: #625f57;
+  --color-line: #dedbd2;
+  --color-line-strong: #c4c0b4;
+
+  --color-accent: #0f766e;
+  --color-accent-strong: #0b5a54;
+  --color-accent-soft: #e0f2ef;
+
+  --color-danger: #b42318;
+  --color-danger-strong: #8f1c13;
+  --color-danger-soft: #fdecea;
+  --color-warning: #8a5a00;
+  --color-warning-soft: #fdf3d8;
+  --color-success: #17693a;
+
+  --shadow-paper: 0 1px 2px rgb(28 27 24 / 0.06), 0 8px 24px rgb(28 27 24 / 0.06);
+  --shadow-pop: 0 12px 40px rgb(28 27 24 / 0.18);
+}
+
+:root {
+  /* The app has one (light) theme; keep native controls consistent with it. */
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+/* One focus language everywhere. */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+dialog::backdrop {
+  background: rgb(28 27 24 / 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/*
+ * Document typography. Tailwind's reset removes heading and list styles, so
+ * the editor content defines its own. Used by the editor and by read-only
+ * previews (version history).
+ */
+.doc-content {
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.doc-content:focus {
+  outline: none;
+}
+
+.doc-content > * + * {
+  margin-top: 0.75em;
+}
+
+.doc-content h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-top: 1.2em;
+}
+
+.doc-content h2 {
+  font-size: 1.5rem;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin-top: 1.2em;
+}
+
+.doc-content h3 {
+  font-size: 1.2rem;
+  line-height: 1.4;
+  font-weight: 650;
+  margin-top: 1.1em;
+}
+
+.doc-content > :first-child {
+  margin-top: 0;
+}
+
+.doc-content ul,
+.doc-content ol {
+  padding-left: 1.6em;
+}
+
+.doc-content ul {
+  list-style: disc;
+}
+
+.doc-content ol {
+  list-style: decimal;
+}
+
+.doc-content ul ul {
+  list-style: circle;
+}
+
+.doc-content li > p {
+  margin: 0;
+}
+
+.doc-content li + li,
+.doc-content li > ul,
+.doc-content li > ol {
+  margin-top: 0.25em;
+}
+
+.doc-content blockquote {
+  border-left: 3px solid var(--color-line-strong);
+  padding-left: 1em;
+  color: var(--color-muted);
+}
+
+.doc-content code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--color-sunken);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+
+.doc-content pre {
+  background: var(--color-sunken);
+  border-radius: 8px;
+  padding: 0.75em 1em;
+  overflow-x: auto;
+}
+
+.doc-content pre code {
+  background: none;
+  padding: 0;
+}
+
+.doc-content a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.doc-content hr {
+  border: none;
+  border-top: 1px solid var(--color-line);
+  margin: 1.5em 0;
+}
+
+/* Placeholder shown in an empty document. */
+.doc-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #8b877d;
+  float: left;
+  height: 0;
+  pointer-events: none;
 }

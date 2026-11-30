@@ -1,5 +1,6 @@
 import { createDb } from "../src/lib/db/client";
-import { DEMO_USERS, seedDatabase } from "../src/lib/db/seed";
+import { seedDatabase } from "../src/lib/db/seed";
+import { DEMO_USERS } from "../src/lib/demo-accounts";
 import { describeDatabase, prepareDatabaseConfig } from "./load-env";
 
 async function main() {
