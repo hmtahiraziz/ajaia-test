@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import type { ShareRole } from "@/lib/db/schema";
+import type { ShareRole, VersionKind } from "@/lib/db/schema";
 
 /**
  * Shapes that cross the server/client boundary (API responses and props).
@@ -59,6 +59,7 @@ export type ShareEntry = PublicUser & { role: ShareRole };
 export type VersionSummary = {
   id: string;
   title: string;
+  kind: VersionKind;
   createdAt: string;
   createdByName: string;
 };

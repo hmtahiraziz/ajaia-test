@@ -8,6 +8,7 @@ import {
   listVersions,
   MAX_VERSIONS_PER_DOCUMENT,
   prepareRestore,
+  saveVersion,
 } from "@/lib/services/versions";
 import {
   ALICE,
@@ -83,22 +84,41 @@ describe("what gets kept as a version", () => {
     expect(await versionTexts(id)).toEqual(["as uploaded"]);
   });
 
-  it("checkpoints about every five minutes while editing continues", async () => {
+  it("keeps a first version about a minute into editing a new document", async () => {
     const { db } = testDb;
-    const { id } = await createDocument(db, ALICE, { content: paragraphDoc("original") });
+    const { id } = await createDocument(db, ALICE);
     const client = await TestClient.open(db, ALICE, id);
     const saveAt = async (text: string, minute: number) => {
       client.setParagraph(text);
       await client.sync({ at: later(minute) });
     };
 
-    await saveAt("minute 1", 1); // keeps "original"
-    await saveAt("minute 3", 3); // too soon for another
-    await saveAt("minute 7", 7); // 6 minutes since the last version: keeps "minute 3"
-    await saveAt("minute 8", 8); // too soon
-    await saveAt("minute 13", 13); // keeps "minute 8"
+    // Typing without a break, saved every 20 seconds or so.
+    await saveAt("0:10", 0.17);
+    await saveAt("0:30", 0.5);
+    await saveAt("0:50", 0.83);
+    expect(await versionTexts(id)).toEqual([]);
 
-    expect(await versionTexts(id)).toEqual(["minute 8", "minute 3", "original"]);
+    await saveAt("1:15", 1.25); // over a minute since the first words
+    await saveAt("1:35", 1.58);
+
+    expect(await versionTexts(id)).toEqual(["0:50"]);
+  });
+
+  it("then checkpoints about every five minutes while editing continues", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE, { content: paragraphDoc("original") });
+    const client = await TestClient.open(db, ALICE, id);
+
+    // Thirteen minutes of uninterrupted editing, one save every 30 seconds.
+    for (let half = 1; half <= 26; half++) {
+      client.setParagraph(`minute ${half / 2}`);
+      await client.sync({ at: later(half / 2) });
+    }
+
+    // The original (first edit at 0.5), then a checkpoint every five minutes:
+    // the save at 5.5 keeps "minute 5", the save at 10.5 keeps "minute 10".
+    expect(await versionTexts(id)).toEqual(["minute 10", "minute 5", "original"]);
   });
 
   it("always keeps the state before a large deletion", async () => {
@@ -133,6 +153,45 @@ describe("what gets kept as a version", () => {
     expect(texts).toHaveLength(MAX_VERSIONS_PER_DOCUMENT);
     expect(texts[0]).toBe(`state ${MAX_VERSIONS_PER_DOCUMENT + extra - 1}`);
     expect(texts).not.toContain("state 0"); // the oldest ones were dropped
+  });
+
+  it("saves a version on request, as the document is right now", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE);
+    await writeParagraph(db, ALICE, id, "ten seconds of typing", later(0.2));
+    expect(await versionTexts(id)).toEqual([]); // too early for an automatic one
+
+    const saved = await saveVersion(db, ALICE, id);
+
+    expect(saved).toMatchObject({ kind: "manual", createdByName: "Alice" });
+    expect(await versionTexts(id)).toEqual(["ten seconds of typing"]);
+    // Saving again with nothing changed would only add a duplicate.
+    await expect(saveVersion(db, ALICE, id)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("refuses to save a version of an empty document, or for a viewer", async () => {
+    const { db } = testDb;
+    const empty = await createDocument(db, ALICE);
+    const shared = await createDocument(db, ALICE, { content: paragraphDoc("text") });
+    await addShare(db, ALICE, shared.id, { email: "bob@example.com", role: "viewer" });
+
+    await expect(saveVersion(db, ALICE, empty.id)).rejects.toMatchObject({ status: 400 });
+    await expect(saveVersion(db, BOB, shared.id)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("labels each version by how it came to exist", async () => {
+    const { db } = testDb;
+    const { id } = await createDocument(db, ALICE, { content: paragraphDoc("original") });
+    await writeParagraph(db, ALICE, id, "edited", later(0.1)); // automatic: keeps "original"
+    await saveVersion(db, ALICE, id, later(0.2)); // manual: keeps "edited"
+    await writeParagraph(db, ALICE, id, "edited again", later(0.3));
+    const [, automatic] = await listVersions(db, ALICE, id);
+    await prepareRestore(db, ALICE, id, automatic.id); // restore: keeps "edited again"
+
+    const kinds = (await listVersions(db, ALICE, id)).map((version) => version.kind);
+    expect(kinds).toContain("auto");
+    expect(kinds).toContain("manual");
+    expect(kinds).toContain("restore");
   });
 
   it("still saves the edit when recording history fails", async () => {

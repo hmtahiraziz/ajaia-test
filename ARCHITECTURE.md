@@ -41,12 +41,13 @@ Browser ── fetch ──▶ Route handler ──▶ Service ──▶ access.
 ```
 users              (id, email UNIQUE, name, password_hash, created_at)
 documents          (id, owner_id → users, title, content JSON, ydoc_state BLOB, revision,
-                    created_at, updated_at)
+                    editing_since, created_at, updated_at)
 document_presence  (document_id → documents, user_id → users, last_seen_at)
                    PRIMARY KEY (document_id, user_id)
 document_shares    (document_id → documents, user_id → users, role, created_at)
                    PRIMARY KEY (document_id, user_id)
-document_versions  (id, document_id → documents, title, content JSON, created_by → users, created_at)
+document_versions  (id, document_id → documents, title, content JSON, kind, created_by → users,
+                    created_at)
 ```
 
 Ownership is a column on the document; shares only ever grant `viewer` or `editor`. That makes "exactly one owner" a property of the schema rather than something code has to maintain, and the composite primary key makes duplicate shares impossible.
@@ -99,15 +100,17 @@ Parsing against the schema is what makes import safe: scripts, images, inline st
 
 ## Version history
 
-Saves arrive every fraction of a second while someone types, so "a version per save" would be noise and "one per N minutes" alone records the first keystrokes of a new document and then nothing useful. The rule (`shouldSnapshot`, a pure function with its own tests) keeps the state that is about to be replaced when it is one a person would plausibly want back:
+Saves arrive every fraction of a second while someone types, so "a version per save" would be noise, and a plain "one per N minutes" either records the first keystrokes of a new document or leaves history empty for too long. The rule (`shouldSnapshot`, a pure function with a test per case) keeps the state that is about to be replaced when it is one a person would plausibly want back:
 
 - the original, the first time an uploaded or seeded document is edited;
-- where a document stood when someone resumes after a pause (for a document with no history yet, once its content has been stable for a minute);
-- a checkpoint about every five minutes while editing continues;
+- where a document stood when someone resumes after a pause of a minute or more;
+- a checkpoint one minute into the first stretch of editing, then about every five minutes while editing continues (the document records when the current stretch began, in `editing_since`);
 - the state just before a large deletion (half or more of a document of 200+ characters), regardless of timing;
 - the state just before a restore, always, so a restore can be undone.
 
-It never keeps an empty document or a duplicate of the newest version. The restored content is applied by the editor as an ordinary edit to the shared document, so it reaches everyone who has it open. Only the newest 20 versions per document are kept, and a failure while recording history is logged but never fails the save itself.
+It never keeps an empty document or a duplicate of the newest version. People can also keep the current state on demand ("Save version now"). Each version records why it exists (`auto`, `manual` or `restore`) so the list can say "Before changes by…", "Saved by…" or "Before a restore by…".
+
+The restored content is applied by the editor as an ordinary edit to the shared document, so it reaches everyone who has it open. Only the newest 20 versions per document are kept, and a failure while recording history is logged but never fails the save itself.
 
 ## Framework-specific decisions
 

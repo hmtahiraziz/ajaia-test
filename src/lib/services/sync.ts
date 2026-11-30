@@ -9,7 +9,7 @@ import { isValidDocumentContent } from "@/lib/editor/extensions";
 import { badRequest, conflict, documentNotFound } from "@/lib/errors";
 import type { Collaborator, EditorDocument, SyncResult } from "@/lib/types";
 import { CONTENT_MAX_BYTES } from "@/lib/validation-limits";
-import { snapshotBeforeOverwrite } from "./versions";
+import { editingSinceAfterSave, snapshotBeforeOverwrite } from "./versions";
 
 /**
  * Live co-editing over plain HTTP.
@@ -106,6 +106,7 @@ async function applyChange(
       revision: row.revision + 1,
       // Creating the initial state is bookkeeping, not an edit.
       updatedAt: contentChanged || titleChanged ? now : row.updatedAt,
+      editingSince: contentChanged ? editingSinceAfterSave(row, now) : row.editingSince,
     };
     const saved = await db
       .update(documents)

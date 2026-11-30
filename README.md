@@ -45,7 +45,7 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Start the dev server |
-| `npm run build` / `npm run start` | Production build / serve it |
+| `npm run build` / `npm run start` | Apply pending migrations and build for production / serve it |
 | `npm test` | Run the automated tests (Vitest) |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Generate route types and run `tsc` |
@@ -87,7 +87,7 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 - Live co-editing with presence, as above.
 - Role-based sharing (viewer / editor), as above.
 - **Download .md**: export any document you can open as Markdown.
-- **Version history**: earlier states are saved automatically, and owners and editors can preview and restore them. A version is kept when an uploaded or seeded document is first edited, when you come back to a document after a pause, about every 5 minutes while editing continues, and always just before a large deletion or a restore. The newest 20 are kept.
+- **Version history**: owners and editors can preview and restore earlier states. Versions are kept automatically — about a minute into editing a new document, then about every 5 minutes while editing continues, when you come back after a pause, the first time an uploaded or seeded document is edited, and always just before a large deletion or a restore — and on demand with **Save version now**. The newest 20 are kept.
 
 ### Try the sharing flow
 
@@ -131,12 +131,12 @@ To start again from a clean database, delete the `data/` folder and re-run `npm 
 npm test
 ```
 
-48 tests run against a real SQLite database created from the production migrations:
+52 tests run against a real SQLite database created from the production migrations:
 
 - **Live sync** (`tests/live-sync.test.ts`): one editor's change reaches another; simultaneous edits merge; a retried request does not duplicate text; viewers can follow but not write; unsupported content is rejected; titles and presence propagate.
 - **Access and sharing** (`tests/sharing-access.test.ts`): owner, editor and viewer permissions; non-shared users get "not found"; owned vs shared lists; role changes and revocation; validation of share requests.
 - **File import** (`tests/import.test.ts`): `.txt`, `.md` and a real `.docx` fixture map onto the right editor nodes; scripts and unsafe links are dropped; bad files are rejected.
-- **Version history** (`tests/versions.test.ts`): what is and isn't kept as a version (no first-keystroke noise, the original of an upload, five-minute checkpoints, large deletions), pruning, restore, and that a history failure never fails a save.
+- **Version history** (`tests/versions.test.ts`): what is and isn't kept as a version (no first-keystroke noise, a first version after a minute, five-minute checkpoints, the original of an upload, large deletions), saving a version on request, pruning, restore, and that a history failure never fails a save.
 - **Markdown export** (`tests/markdown-export.test.ts`) and **input validation** (`tests/validation.test.ts`).
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, tests and a production build on every push.
@@ -153,7 +153,7 @@ Vercel's filesystem is read-only, so production uses a hosted libSQL database on
    ```
 
 3. Import the repository into Vercel and set three environment variables: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `SESSION_SECRET` (a random string of 32+ characters).
-4. Deploy. The default Next.js build settings work unchanged.
+4. Deploy. The default Next.js build settings work unchanged. `npm run build` applies any pending database migrations before building, so later deployments keep the schema up to date by themselves.
 
 ## Project layout
 

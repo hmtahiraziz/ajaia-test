@@ -1,18 +1,25 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { requireAccess } from "@/lib/access";
 import type { Db } from "@/lib/db/client";
-import { documentVersions, users, type DocumentRow } from "@/lib/db/schema";
+import {
+  documentVersions,
+  users,
+  type DocumentRow,
+  type VersionKind,
+} from "@/lib/db/schema";
 import { getDocumentSchema, isEmptyDocument } from "@/lib/editor/extensions";
-import { notFound } from "@/lib/errors";
+import { badRequest, conflict, notFound } from "@/lib/errors";
 import type { VersionDetail, VersionSummary } from "@/lib/types";
 
 /** While editing continues, keep a checkpoint about this often. */
 export const SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
 /**
- * A document with no history yet gets its first version once its content
- * has sat unchanged for this long and is then edited again.
+ * The first checkpoint of a document with no history comes sooner, so there
+ * is something to go back to after about a minute of work.
  */
-export const IDLE_BEFORE_FIRST_SNAPSHOT_MS = 60 * 1000;
+export const FIRST_SNAPSHOT_AFTER_MS = 60 * 1000;
+/** A gap this long between saves means the person stopped and came back. */
+export const EDITING_PAUSE_MS = 60 * 1000;
 /** An edit that removes at least half of a document this long is a "large deletion". */
 export const LARGE_DELETION_MIN_CHARS = 200;
 export const LARGE_DELETION_RATIO = 0.5;
@@ -41,7 +48,7 @@ function textLength(content: unknown): number {
 
 type SnapshotDecision = {
   /** The state about to be replaced. */
-  document: Pick<DocumentRow, "content" | "createdAt" | "updatedAt">;
+  document: Pick<DocumentRow, "content" | "createdAt" | "updatedAt" | "editingSince">;
   nextContent: unknown;
   /** The newest existing version, if any. */
   latest: { content: unknown; createdAt: Date } | null;
@@ -56,7 +63,8 @@ type SnapshotDecision = {
  *
  *  - the original, the first time an imported or seeded document is edited;
  *  - where things stood when someone comes back after a pause;
- *  - a checkpoint about every five minutes of continued editing;
+ *  - a checkpoint a minute into the first stretch of editing, then about
+ *    every five minutes while editing continues;
  *  - the state just before a large deletion, always;
  *  - the state just before a restore, always (`force`).
  *
@@ -81,15 +89,36 @@ export function shouldSnapshot({
     textLength(nextContent) <= before * LARGE_DELETION_RATIO;
   if (isLargeDeletion) return true;
 
-  if (latest) {
-    return now.getTime() - latest.createdAt.getTime() >= SNAPSHOT_INTERVAL_MS;
-  }
-
-  // No history yet.
+  // The original of an imported or seeded document, before its first edit.
   const neverEdited = document.updatedAt.getTime() === document.createdAt.getTime();
-  if (neverEdited) return true; // the original of an imported or seeded document
-  const unchangedFor = now.getTime() - document.updatedAt.getTime();
-  return unchangedFor >= IDLE_BEFORE_FIRST_SNAPSHOT_MS;
+  if (!latest && neverEdited) return true;
+
+  // Coming back after a pause: keep where the previous stretch of work ended.
+  const sinceLastSave = now.getTime() - document.updatedAt.getTime();
+  if (sinceLastSave >= EDITING_PAUSE_MS) return true;
+
+  // Still editing: checkpoint once enough time has passed since the later of
+  // the last version and the start of this stretch of editing.
+  if (!document.editingSince) return false;
+  const baseline = Math.max(
+    document.editingSince.getTime(),
+    latest ? latest.createdAt.getTime() : 0,
+  );
+  const wait = latest ? SNAPSHOT_INTERVAL_MS : FIRST_SNAPSHOT_AFTER_MS;
+  return now.getTime() - baseline >= wait;
+}
+
+/**
+ * When the current stretch of editing started, given a content change at
+ * `now`: a new stretch begins when content first appears or after a pause.
+ */
+export function editingSinceAfterSave(
+  document: Pick<DocumentRow, "content" | "updatedAt" | "editingSince">,
+  now: Date,
+): Date {
+  const resumed = now.getTime() - document.updatedAt.getTime() >= EDITING_PAUSE_MS;
+  if (!document.editingSince || resumed || isEmptyDocument(document.content)) return now;
+  return document.editingSince;
 }
 
 async function insertSnapshot(
@@ -97,12 +126,15 @@ async function insertSnapshot(
   document: DocumentRow,
   userId: string,
   now: Date,
-): Promise<void> {
+  kind: VersionKind,
+): Promise<string> {
+  const id = crypto.randomUUID();
   await db.insert(documentVersions).values({
-    id: crypto.randomUUID(),
+    id,
     documentId: document.id,
     title: document.title,
     content: document.content,
+    kind,
     createdBy: userId,
     createdAt: now,
   });
@@ -123,6 +155,7 @@ async function insertSnapshot(
       ),
     );
   }
+  return id;
 }
 
 /**
@@ -157,7 +190,49 @@ export async function snapshotBeforeOverwrite(
     now,
     force: options.force,
   });
-  if (keep) await insertSnapshot(db, document, userId, now);
+  if (keep) {
+    await insertSnapshot(db, document, userId, now, options.force ? "restore" : "auto");
+  }
+}
+
+/**
+ * "Save version now": keeps the document exactly as it is at this moment.
+ * Unlike automatic versions, this is the current state, not a replaced one.
+ */
+export async function saveVersion(
+  db: Db,
+  userId: string,
+  documentId: string,
+  now: Date = new Date(),
+): Promise<VersionSummary> {
+  const { document } = await requireAccess(db, userId, documentId, "write");
+  if (isEmptyDocument(document.content)) {
+    throw badRequest("There's nothing to save yet. Write something first.");
+  }
+
+  const [latest] = await db
+    .select({ content: documentVersions.content })
+    .from(documentVersions)
+    .where(eq(documentVersions.documentId, documentId))
+    .orderBy(desc(documentVersions.createdAt))
+    .limit(1);
+  if (latest && sameContent(latest.content, document.content)) {
+    throw conflict("This version is already saved. Nothing has changed since.");
+  }
+
+  const id = await insertSnapshot(db, document, userId, now, "manual");
+  const [author] = await db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return {
+    id,
+    title: document.title,
+    kind: "manual",
+    createdAt: now.toISOString(),
+    createdByName: author.name,
+  };
 }
 
 export async function listVersions(
@@ -170,6 +245,7 @@ export async function listVersions(
     .select({
       id: documentVersions.id,
       title: documentVersions.title,
+      kind: documentVersions.kind,
       createdAt: documentVersions.createdAt,
       createdByName: users.name,
     })
@@ -185,6 +261,7 @@ async function findVersion(db: Db, documentId: string, versionId: string) {
     .select({
       id: documentVersions.id,
       title: documentVersions.title,
+      kind: documentVersions.kind,
       content: documentVersions.content,
       createdAt: documentVersions.createdAt,
       createdByName: users.name,

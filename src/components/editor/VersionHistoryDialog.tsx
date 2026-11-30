@@ -1,14 +1,27 @@
 "use client";
 
-import { RotateCcw } from "lucide-react";
+import { BookmarkPlus, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ReadOnlyDocument } from "@/components/editor/ReadOnlyDocument";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { InlineError } from "@/components/ui/Feedback";
+import { useToast } from "@/components/ui/Toast";
 import { api, errorMessage } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
 import type { VersionDetail, VersionSummary } from "@/lib/types";
+
+/** One line saying what a version is, depending on how it came to exist. */
+function describeVersion(version: VersionSummary): string {
+  switch (version.kind) {
+    case "manual":
+      return `Saved by ${version.createdByName}`;
+    case "restore":
+      return `Before a restore by ${version.createdByName}`;
+    default:
+      return `Before changes by ${version.createdByName}`;
+  }
+}
 
 export function VersionHistoryDialog({
   documentId,
@@ -28,7 +41,9 @@ export function VersionHistoryDialog({
   const [preview, setPreview] = useState<VersionDetail | null>(null);
   const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   // Load the list each time the dialog opens.
   useEffect(() => {
@@ -76,6 +91,22 @@ export function VersionHistoryDialog({
     }
   }
 
+  async function saveNow() {
+    setError(null);
+    setSaving(true);
+    try {
+      const { version } = await api<{ version: VersionSummary }>(versionsUrl, {
+        method: "POST",
+      });
+      setVersions((current) => [version, ...(current ?? [])]);
+      toast.success("Version saved.");
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function restore(version: VersionSummary) {
     setError(null);
     setRestoringId(version.id);
@@ -102,8 +133,21 @@ export function VersionHistoryDialog({
       onClose={close}
       size="lg"
       title="Version history"
-      description="Versions are saved automatically: when you return after a pause, about every 5 minutes while you keep editing, and before large deletions. Restoring keeps your current version in the history."
+      description="Versions are kept automatically as you work: after the first minute, then about every 5 minutes, when you come back after a break, and before large deletions. Restoring keeps your current version in the history."
     >
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted">
+          Want a point to come back to? Save the document as it is right now.
+        </p>
+        <Button
+          size="sm"
+          onClick={saveNow}
+          loading={saving}
+          icon={<BookmarkPlus className="size-4" aria-hidden />}
+        >
+          Save version now
+        </Button>
+      </div>
       <InlineError className="mb-4">{error}</InlineError>
 
       {versions === null && (
@@ -113,11 +157,10 @@ export function VersionHistoryDialog({
       )}
       {versions?.length === 0 && !error && (
         <div className="rounded-xl border border-dashed border-line-strong px-6 py-8 text-center">
-          <p className="font-medium">No earlier versions yet</p>
+          <p className="font-medium">No versions yet</p>
           <p className="mt-1 text-sm text-muted">
-            A version appears once there is an earlier state worth going back
-            to: for example after you pause and continue, or change an
-            uploaded document.
+            The first one is kept automatically after about a minute of
+            editing. You can also save one yourself with the button above.
           </p>
         </div>
       )}
@@ -130,9 +173,7 @@ export function VersionHistoryDialog({
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">{formatDateTime(version.createdAt)}</p>
-                  <p className="truncate text-sm text-muted">
-                    Replaced by an edit from {version.createdByName}
-                  </p>
+                  <p className="truncate text-sm text-muted">{describeVersion(version)}</p>
                 </div>
                 <Button
                   size="sm"
