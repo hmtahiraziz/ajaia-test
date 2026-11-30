@@ -2,13 +2,13 @@ import { eq } from "drizzle-orm";
 import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { SESSION_COOKIE_NAME } from "@/lib/auth/constants";
 import { getDb } from "@/lib/db/client";
 import { users } from "@/lib/db/schema";
 import { getSessionSecret } from "@/lib/env";
 import { unauthorized } from "@/lib/errors";
 import type { PublicUser } from "@/lib/types";
 
-const COOKIE_NAME = "ajaia_docs_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
 export async function createSession(userId: string): Promise<void> {
@@ -19,7 +19,7 @@ export async function createSession(userId: string): Promise<void> {
     .setExpirationTime(`${SESSION_TTL_SECONDS}s`)
     .sign(getSessionSecret());
 
-  (await cookies()).set(COOKIE_NAME, token, {
+  (await cookies()).set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -29,11 +29,11 @@ export async function createSession(userId: string): Promise<void> {
 }
 
 export async function destroySession(): Promise<void> {
-  (await cookies()).delete(COOKIE_NAME);
+  (await cookies()).delete(SESSION_COOKIE_NAME);
 }
 
 async function getSessionUserId(): Promise<string | null> {
-  const token = (await cookies()).get(COOKIE_NAME)?.value;
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, getSessionSecret(), {
