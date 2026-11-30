@@ -4,7 +4,7 @@ A lightweight collaborative document editor: create and format documents in the 
 
 Built as a deliberately scoped take-home slice. See [ARCHITECTURE.md](ARCHITECTURE.md) for what was prioritized and why, [AI_WORKFLOW.md](AI_WORKFLOW.md) for how AI tools were used, and [SUBMISSION.md](SUBMISSION.md) for the list of deliverables.
 
-**Live URL:** _not deployed yet — added here once the Vercel deployment is live_
+**Live URL:** https://ajaia-docs-phi-nine.vercel.app
 
 ![Editor](docs/screenshots/03-editor.jpg)
 

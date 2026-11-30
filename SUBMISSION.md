@@ -4,7 +4,7 @@
 
 | Item | Where |
 | --- | --- |
-| Live product | _not deployed yet — URL added here after deployment_ |
+| Live product | https://ajaia-docs-phi-nine.vercel.app |
 | Walkthrough video | see [VIDEO_URL.txt](VIDEO_URL.txt) |
 
 ## Test accounts
@@ -59,7 +59,7 @@ Requires Node.js 22.12 or newer. No environment variables or external services a
 | Owner, grant access, owned vs shared distinction | Working, with viewer and editor roles |
 | Persistence of documents, formatting and sharing | Working (SQLite locally, Turso in production) |
 | Setup instructions, validation and error handling, automated tests, architecture note | Included |
-| Live deployment | Pending — see Links above |
+| Live deployment | Deployed on Vercel with a Turso database — see Links above |
 | Walkthrough video | Pending — see `VIDEO_URL.txt` |
 | Stretch: live co-editing with presence, role-based sharing, Markdown export, version history | Working |
 
